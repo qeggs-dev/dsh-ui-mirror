@@ -1,0 +1,10 @@
+- insert:
+    - id: ui-port-mirror
+      name: '@local/dsh-ui-port-mirror'
+      config:
+        enabled: true
+        port: 8081
+        httpsPort: 8443
+        idleMinutes: 15
+        host: 127.0.0.1
+

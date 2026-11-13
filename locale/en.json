@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "UI Port Mirror",
+    "description": "Serves this DSH Web UI on a second local port: open http://127.0.0.1:8081/ for the same interactive interface."
+  }
+}

@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="UI Port Mirror">
+  <rect x="4" y="10" width="28" height="44" rx="6" fill="none" stroke="#247bbf" stroke-width="3"/>
+  <rect x="32" y="10" width="28" height="44" rx="6" fill="none" stroke="#247bbf" stroke-width="3" stroke-dasharray="5 4"/>
+  <path d="M18 24h12M18 32h12M18 40h8" stroke="#247bbf" stroke-width="3" stroke-linecap="round"/>
+  <path d="M40 26h12M46 20l6 6-6 6" fill="none" stroke="#3aa675" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M52 38H40M46 32l-6 6 6 6" fill="none" stroke="#3aa675" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

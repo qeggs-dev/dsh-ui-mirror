@@ -1,0 +1,132 @@
+/**
+ * Desensitized activity reporter and disconnect veil for the mirror page.
+ *
+ * It never looks at what the user typed or clicked: it counts presses and
+ * reports only (a) how many presses happened since the last report and (b)
+ * whether one happened in the last 1.5 seconds when the Host asks. The Host
+ * uses that single boolean to decide whether an idle session may be closed.
+ *
+ * When the session ends (idle, revoked, mirror restarted) or the stream cannot
+ * reconnect, the page is greyed out and says so instead of silently dying.
+ */
+;(function () {
+  'use strict'
+
+  var REASONS = {
+    idle: '长时间没有操作，会话已关闭。',
+    revoked: '主界面让所有设备失效。',
+    restarted: '端口镜像已重新启动。',
+    disabled: '端口镜像已关闭。',
+  }
+
+  var presses = 0
+  var lastInput = 0
+  var veil = null
+  var veilDetail = null
+  var ended = false
+  var downTimer = null
+
+  function note() {
+    presses += 1
+    lastInput = Date.now()
+  }
+
+  for (var index = 0; index < 3; index += 1) {
+    window.addEventListener(['pointerdown', 'keydown', 'touchstart'][index], note, { passive: true, capture: true })
+  }
+
+  function buildVeil() {
+    if (veil !== null) return veil
+    veil = document.createElement('div')
+    veil.setAttribute('data-uipm-disconnected', '')
+    veil.style.cssText = [
+      'position:fixed', 'inset:0', 'z-index:2147483647',
+      'background:rgba(12,14,17,.62)', 'backdrop-filter:grayscale(.85) blur(1.5px)',
+      'display:flex', 'align-items:center', 'justify-content:center',
+      'font:14px/1.7 -apple-system,"Segoe UI","Microsoft YaHei",sans-serif',
+    ].join(';')
+    var card = document.createElement('div')
+    card.style.cssText = [
+      'max-width:340px', 'padding:22px 26px', 'border-radius:14px',
+      'background:#1b1e23', 'color:#e6e8eb', 'text-align:center',
+      'box-shadow:0 18px 48px rgba(0,0,0,.45)', 'border:1px solid #2b2f36',
+    ].join(';')
+    var title = document.createElement('div')
+    title.textContent = '连接已断开'
+    title.style.cssText = 'font-size:16px;font-weight:600;margin-bottom:6px'
+    veilDetail = document.createElement('div')
+    veilDetail.style.cssText = 'color:#a8adb6;margin-bottom:16px'
+    var button = document.createElement('button')
+    button.type = 'button'
+    button.textContent = '重新扫码'
+    button.style.cssText = [
+      'font:inherit', 'color:#e6e8eb', 'background:#23262c', 'border:1px solid #3a3f47',
+      'border-radius:8px', 'padding:8px 18px', 'cursor:pointer',
+    ].join(';')
+    button.addEventListener('click', function () { location.replace('/') })
+    card.appendChild(title)
+    card.appendChild(veilDetail)
+    card.appendChild(button)
+    veil.appendChild(card)
+    document.body.appendChild(veil)
+    return veil
+  }
+
+  function showVeil(reason) {
+    ended = true
+    buildVeil()
+    veilDetail.textContent = reason
+    veil.style.display = 'flex'
+  }
+
+  function hideVeil() {
+    if (veil !== null) veil.style.display = 'none'
+  }
+
+  function report(body) {
+    return fetch('/__mirror/presence', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+      cache: 'no-store',
+    }).catch(function () {})
+  }
+
+  var source
+  function connect() {
+    source = new EventSource('/__mirror/presence')
+    source.onopen = function () {
+      if (downTimer !== null) { clearTimeout(downTimer); downTimer = null }
+      if (!ended) hideVeil()
+    }
+    source.onmessage = function (event) {
+      var data
+      try {
+        data = JSON.parse(event.data)
+      } catch (error) {
+        return
+      }
+      if (data.type === 'probe') {
+        report({ probe: data.id, pressed: Date.now() - lastInput < 1500 })
+      } else if (data.type === 'closed') {
+        if (source) source.close()
+        showVeil(REASONS[data.reason] || '会话已结束。')
+      }
+    }
+    source.onerror = function () {
+      if (ended || downTimer !== null) return
+      downTimer = setTimeout(function () {
+        downTimer = null
+        if (!ended) showVeil('与主机的连接中断，正在重试…')
+      }, 8000)
+    }
+  }
+  connect()
+
+  setInterval(function () {
+    if (ended) return
+    var count = presses
+    presses = 0
+    report({ count: count })
+  }, 5000)
+})()

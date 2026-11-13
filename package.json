@@ -1,0 +1,36 @@
+{
+  "name": "@local/dsh-ui-port-mirror",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Mirror the DeepSeek Harness Web UI on a configurable local port.",
+  "type": "module",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "lan-gate.mjs",
+    "tls-cert.mjs",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "icon.svg",
+    "vendor/qrcode.cjs",
+    "vendor/sha256.js",
+    "vendor/jsqr.js",
+    "vendor/presence.js",
+    "vendor/tunnel-crypt.js"
+  ],
+  "dsh": {
+    "bundle": { "patch": "./cordis.patch.yml" },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": ["@deepseek-ai/dsh-client-ui-settings"]
+    }
+  }
+}
+
