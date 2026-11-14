@@ -93,6 +93,23 @@ DSH 的浏览器会话 cookie 绑定 authority（host + port），而真实监�
 - 插件禁用/卸载、或关掉开关，会立刻释放该端口。
 - 监听 IP 填具体网卡地址时，`127.0.0.1` 将不再可达（没有绑定回环）；想两者都要就填 `0.0.0.0`。
 
+## 打包与分发（0.2.0 起）
+
+产物面向 **Agent**：一个 skill bundle（`SKILL.md` 安装说明 + 插件本体），Agent 载入 skill 后按文档用 `plugin_manager install_bundle` 安装。
+
+```powershell
+pwsh -File packaging\build.ps1      # 加 -KeepStage 保留 dist\stage 供检查
+```
+
+产出到 `dist\`（已 gitignore）：
+
+| 文件 | 内容 |
+|---|---|
+| `dsh-ui-port-mirror-0.2.0.tgz` | 安装包本体，`install_bundle` 的 `target` 可直接给这个路径（目录安装也支持，但会记成 `link:`，目录搬走就断） |
+| `dsh-ui-port-mirror-skill-0.2.0.zip` | skill bundle：`dsh-ui-port-mirror\{SKILL.md, references\{lan-access,verification}.md, plugin\<tgz>}`；解压进 `~/.dsh/skills\` 即可被 agent 发现（目录包，深度一层） |
+
+打包源在 `packaging\skill\`（SKILL.md 与 references 是手写文件，`plugin\` 里的 tgz 由脚本放入），版本号取自 `package.json`。升级插件时：改代码 → 改 `package.json` 的 `version` → 重跑脚本 → 提交（`dist\` 不进 git）。SKILL.md 里写死的测试版本是 **DSH 0.2.2-rc.3**，换大版本要回来复核。
+
 ## 验收
 
 ```sh
