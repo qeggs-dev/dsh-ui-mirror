@@ -63,8 +63,7 @@ class Ticket {
 }
 
 /** One browser session created by redeeming a ticket. */
-class Session {
-  /**
+class Session {  /**
    * @param {Buffer} key - ticket bytes, kept for the future encrypted tunnel.
    * @param {string} ip - peer that redeemed the ticket.
    */
@@ -88,17 +87,56 @@ class Session {
   }
 }
 
+/**
+ * One unlock claim waiting for the desktop to confirm it. A scan alone never
+ * grants access: the Host must approve, and may remember the device.
+ */
+class Pending {
+  /**
+   * @param {string} ip - peer address.
+   * @param {string} userAgent - browser identification, shown in the prompt.
+   * @param {boolean} secure - whether the claim arrived over TLS.
+   */
+  constructor(ip, userAgent, secure) {
+    this.id = encode(randomBytes(12))
+    this.ip = ip
+    this.userAgent = typeof userAgent === 'string' ? userAgent.slice(0, 200) : ''
+    this.secure = secure === true
+    this.createdAt = Date.now()
+    this.expiresAt = Date.now() + TICKET_TTL_MS
+    /** pending → approved | denied | expired */
+    this.status = 'pending'
+    this.remember = false
+    /** One-time remember material handed to the browser after approval. */
+    this.secret = undefined
+    this.at = undefined
+    this.delivered = false
+  }
+}
+
 /** Ticket and session store for LAN access. */
 export class LanGate {
-  constructor() {
+  /**
+   * @param {Array<object>} devices - remembered devices restored from disk.
+   */
+  constructor(devices = []) {
     /** Signing key for this gate's own cookie. */
     this.secret = randomBytes(32)
     /** The single redeemable ticket. */
     this.ticket = new Ticket()
     /** session id → Session. */
     this.sessions = new Map()
+    /** pending unlock claims: id → Pending. */
+    this.pending = new Map()
+    /** remembered devices: id → { id, label, hash, at, createdAt, lastSeen, ip }. */
+    this.devices = new Map()
     /** peer → failure timestamps. */
     this.failures = new Map()
+    for (const device of devices) {
+      if (device !== null && typeof device === 'object' && typeof device.id === 'string' && typeof device.hash === 'string') {
+        this.devices.set(device.id, device)
+      }
+    }
   }
 
   /** Issue a fresh ticket, replacing any previous one. */
@@ -153,12 +191,15 @@ export class LanGate {
   }
 
   /**
-   * Redeem one ticket.
+   * Claim a scanned ticket. Access is not granted here: the claim waits for the
+   * desktop to approve it, and only the poll endpoint may then mint a session.
    * @param {{ ticketHash?: string, nonce?: string, proof?: string }} input - unlock body.
    * @param {string} ip - peer address.
-   * @returns {{ session: Session, cookie: string } | { status: number, error: string }}.
+   * @param {boolean} secure - whether the claim arrived over TLS.
+   * @param {string} userAgent - browser identification for the prompt.
+   * @returns {{ pending: Pending } | { status: number, error: string }}.
    */
-  redeem(input, ip, secure = false) {
+  redeem(input, ip, secure = false, userAgent = '') {
     const ticket = this.ticket
     if (typeof input.ticketHash !== 'string' || typeof input.nonce !== 'string' || typeof input.proof !== 'string') {
       return { status: 400, error: 'malformed unlock body' }
@@ -168,9 +209,124 @@ export class LanGate {
     const expected = createHash('sha256').update(`${ticket.value}|${input.nonce}`).digest('base64url')
     if (!sameText(input.proof, expected)) return { status: 401, error: 'ticket proof rejected' }
     ticket.consumed = true
-    const session = new Session(Buffer.from(ticket.value, 'base64url'), ip)
+    const pending = new Pending(ip, userAgent, secure)
+    this.pending.set(pending.id, pending)
+    return { pending }
+  }
+
+  /**
+   * Answer one pending claim from the desktop.
+   * @param {string} id - claim id.
+   * @param {boolean} approve - true approves, false denies.
+   * @param {boolean} remember - remember this device on approval.
+   * @returns true when the claim existed and was still pending.
+   */
+  decide(id, approve, remember) {
+    const request = this.pending.get(id)
+    if (request === undefined || request.status !== 'pending' || Date.now() > request.expiresAt) return false
+    if (approve !== true) {
+      request.status = 'denied'
+      return true
+    }
+    request.status = 'approved'
+    request.remember = remember === true
+    if (request.remember) {
+      const secret = encode(randomBytes(32))
+      const at = Date.now()
+      const device = {
+        id: encode(randomBytes(8)),
+        label: request.userAgent,
+        hash: createHash('sha256').update(`${secret}:${at}`).digest('base64url'),
+        at,
+        createdAt: at,
+        lastSeen: at,
+        ip: request.ip,
+      }
+      this.devices.set(device.id, device)
+      request.secret = secret
+      request.at = at
+    }
+    return true
+  }
+
+  /**
+   * Poll one claim. The first poll after approval mints the session cookie and
+   * hands the remember material over exactly once.
+   * @param {string} id - claim id.
+   * @returns {object | undefined} poll payload, cookie included on first delivery.
+   */
+  pollPending(id) {
+    const request = this.pending.get(id)
+    if (request === undefined) return undefined
+    if (request.status === 'pending' && Date.now() > request.expiresAt) request.status = 'expired'
+    if (request.status !== 'approved') return { status: request.status }
+    if (request.delivered === true) return { status: 'approved' }
+    request.delivered = true
+    const session = new Session(Buffer.alloc(0), request.ip)
     this.sessions.set(session.id, session)
-    return { session, cookie: this.cookieFor(session, secure) }
+    const payload = { status: 'approved', cookie: this.cookieFor(session, request.secure) }
+    if (typeof request.secret === 'string') {
+      payload.remember = { secret: request.secret, at: request.at }
+      request.secret = undefined
+    }
+    return payload
+  }
+
+  /**
+   * Redeem a remembered device. The stored hash is sha256(secret + ':' + at),
+   * so the browser must reproduce both halves of the original approval.
+   * @param {string} secret - device secret kept in the browser.
+   * @param {number} at - original approval timestamp.
+   * @param {string} ip - peer address.
+   * @param {boolean} secure - whether the request arrived over TLS.
+   * @returns {{ session: Session, cookie: string } | undefined}.
+   */
+  remember(secret, at, ip, secure = false) {
+    if (typeof secret !== 'string' || typeof at !== 'number' || !Number.isFinite(at)) return undefined
+    const hash = createHash('sha256').update(`${secret}:${at}`).digest('base64url')
+    for (const device of this.devices.values()) {
+      if (!sameText(device.hash, hash)) continue
+      device.lastSeen = Date.now()
+      const session = new Session(Buffer.alloc(0), ip)
+      this.sessions.set(session.id, session)
+      return { session, cookie: this.cookieFor(session, secure) }
+    }
+    return undefined
+  }
+
+  /** Pending claims the desktop has not answered yet. */
+  pendingList() {
+    const now = Date.now()
+    return [...this.pending.values()]
+      .filter((request) => request.status === 'pending' && now <= request.expiresAt)
+      .map((request) => ({
+        id: request.id,
+        ip: request.ip,
+        userAgent: request.userAgent,
+        createdAt: request.createdAt,
+        expiresAt: request.expiresAt,
+      }))
+  }
+
+  /** Remembered devices, for persistence and the settings list. */
+  deviceRecords() {
+    return [...this.devices.values()].map((device) => ({ ...device }))
+  }
+
+  /** Mark expired claims and drop ones that have been settled for a while. */
+  purgePending() {
+    const now = Date.now()
+    for (const [id, request] of this.pending) {
+      if (request.status === 'pending' && now > request.expiresAt) request.status = 'expired'
+      if (now - request.createdAt > 3 * TICKET_TTL_MS) this.pending.delete(id)
+    }
+  }
+
+  /** Forget every remembered device. */
+  forgetDevices() {
+    const count = this.devices.size
+    this.devices.clear()
+    return count
   }
 
   /**
@@ -244,6 +400,11 @@ export class LanGate {
   revoke(reason = 'revoked') {
     const count = this.sessions.size
     for (const session of [...this.sessions.values()]) this.closeSession(session, reason)
+    for (const request of this.pending.values()) {
+      if (request.status === 'pending') request.status = 'denied'
+    }
+    // "Invalidate all devices" must also forget remembered ones.
+    this.devices.clear()
     this.issueTicket()
     return count
   }

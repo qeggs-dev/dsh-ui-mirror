@@ -6,7 +6,7 @@
  */
 process.env.NODE_TLS_REJECT_UNAUTHORIZED = '0'
 
-const REAL = process.env.DSH_WEB_URL ?? 'http://127.0.0.1:3971'
+const REAL = process.env.DSH_WEB_URL ?? 'http://127.0.0.1:3340'
 const LAN = process.env.LAN_IP ?? '192.168.0.113'
 const MIRROR = `https://${LAN}:8443`
 
@@ -32,12 +32,19 @@ const b64 = (value) => createHash('sha256').update(value).digest('base64url')
 const nonce = randomBytes(12).toString('base64url')
 const unlock = await fetch(`${MIRROR}/__mirror/unlock`, {
   method: 'POST',
-  headers: { 'content-type': 'application/json' },
+  headers: { 'content-type': 'application/json', 'user-agent': 'verify-presence' },
   body: JSON.stringify({ ticketHash: b64(ticket), nonce, proof: b64(`${ticket}|${nonce}`) }),
 })
-const setCookie = unlock.headers.getSetCookie?.() ?? []
+const claim = await unlock.json().catch(() => ({}))
+await fetch(`${REAL}/ui-port-mirror/pending`, {
+  method: 'POST',
+  headers: { 'content-type': 'application/json', 'x-dsh-ui-port-mirror': token },
+  body: JSON.stringify({ id: claim.pending, approve: true, remember: false }),
+})
+const poll = await fetch(`${MIRROR}/__mirror/pending?id=${encodeURIComponent(claim.pending)}`)
+const setCookie = poll.headers.getSetCookie?.() ?? []
 const cookie = setCookie.map((line) => line.split(';')[0]).find((line) => line.startsWith('uipm_session='))
-console.log(`unlock ${unlock.status} cookie=${cookie !== undefined}`)
+console.log(`unlock ${unlock.status} approved=${poll.status} cookie=${cookie !== undefined}`)
 
 const page = await fetch(`${MIRROR}/`, { headers: { cookie } })
 const html = await page.text()
@@ -88,3 +95,4 @@ console.log('outcome:', outcome)
 const after = await fetch(`${MIRROR}/`, { headers: { cookie } })
 const afterHtml = await after.text()
 console.log(`after close: ${after.status} shell=${afterHtml.includes('打开摄像头扫描')}`)
+

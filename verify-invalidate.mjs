@@ -3,7 +3,7 @@ process.env.NODE_TLS_REJECT_UNAUTHORIZED = '0'
 
 import { createHash, randomBytes } from 'node:crypto'
 
-const REAL = process.env.DSH_WEB_URL ?? 'http://127.0.0.1:3971'
+const REAL = process.env.DSH_WEB_URL ?? 'http://127.0.0.1:3340'
 const LAN = process.env.LAN_IP ?? '192.168.0.113'
 const MIRROR = `https://${LAN}:8443`
 const b64 = (value) => createHash('sha256').update(value).digest('base64url')
@@ -24,11 +24,19 @@ async function unlockFresh() {
   const nonce = randomBytes(12).toString('base64url')
   const response = await fetch(`${MIRROR}/__mirror/unlock`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
+    headers: { 'content-type': 'application/json', 'user-agent': 'verify-invalidate' },
     body: JSON.stringify({ ticketHash: b64(ticket), nonce, proof: b64(`${ticket}|${nonce}`) }),
   })
-  const cookie = (response.headers.getSetCookie?.() ?? []).map((line) => line.split(';')[0]).find((line) => line.startsWith('uipm_session='))
-  return { ticket, status: response.status, cookie }
+  const claim = await response.json().catch(() => ({}))
+  if (response.status !== 200) return { ticket, status: response.status, cookie: undefined }
+  await fetch(`${REAL}/ui-port-mirror/pending`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-dsh-ui-port-mirror': token },
+    body: JSON.stringify({ id: claim.pending, approve: true, remember: false }),
+  })
+  const poll = await fetch(`${MIRROR}/__mirror/pending?id=${encodeURIComponent(claim.pending)}`)
+  const cookie = (poll.headers.getSetCookie?.() ?? []).map((line) => line.split(';')[0]).find((line) => line.startsWith('uipm_session='))
+  return { ticket, status: poll.status, cookie }
 }
 
 async function classify(cookie) {

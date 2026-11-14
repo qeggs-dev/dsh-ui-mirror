@@ -22,6 +22,12 @@ const needles = [
   'revoke',
   'portsHint',
   'qrHoverTitle',
+  'pendingTitle',
+  'rememberDevice',
+  'approve',
+  'deny',
+  'devices',
+  'pendingShort',
   'data-uipm-qr-pop',
 ]
 for (const needle of needles) {
@@ -30,3 +36,4 @@ for (const needle of needles) {
 if (response.status !== 200) throw new Error('client bundle did not load')
 if (!needles.every((needle) => text.includes(needle))) throw new Error('client bundle is stale')
 console.log('OK')
+

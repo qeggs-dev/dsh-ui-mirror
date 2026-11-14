@@ -112,6 +112,35 @@ function persist(settings) {
   }
 }
 
+/** Where remembered devices live: hashes only, never the secret. */
+function devicesFile() {
+  return join(dirname(stateFile()), 'dsh-ui-port-mirror', 'devices.json')
+}
+
+/** Remembered devices restored from disk. */
+function readDevices() {
+  try {
+    const parsed = JSON.parse(readFileSync(devicesFile(), 'utf8'))
+    return Array.isArray(parsed) ? parsed : []
+  } catch {
+    return []
+  }
+}
+
+/** Persist remembered devices, best effort. */
+function persistDevices() {
+  if (gate === undefined) return
+  const file = devicesFile()
+  try {
+    mkdirSync(dirname(file), { recursive: true })
+    const temporary = `${file}.${process.pid}.tmp`
+    writeFileSync(temporary, `${JSON.stringify(gate.deviceRecords(), null, 2)}\n`, 'utf8')
+    renameSync(temporary, file)
+  } catch (error) {
+    console.warn('[ui-port-mirror] cannot persist devices:', error instanceof Error ? error.message : String(error))
+  }
+}
+
 /**
  * Validate one settings value.
  * @param value - candidate settings.
@@ -295,10 +324,43 @@ button{font:inherit;color:#e6e8eb;background:#23262c;border:1px solid #3a3f47;bo
     status.textContent = ''
   }
 
+  var rememberKey = 'uipm.remember'
+
+  /** Ask the Host for a decision on a scanned claim, then enter or explain. */
+  function pollClaim(id) {
+    fetch('/__mirror/pending?id=' + encodeURIComponent(id), { cache: 'no-store' }).then(function (response) {
+      return response.json().catch(function () { return {} }).then(function (body) {
+        if (!response.ok) throw new Error(body.error || ('HTTP ' + response.status))
+        if (body.status === 'approved') {
+          if (body.remember) {
+            try { localStorage.setItem(rememberKey, JSON.stringify(body.remember)) } catch (error) { /* storage may be blocked */ }
+          }
+          location.replace('/')
+          return
+        }
+        if (body.status === 'denied') {
+          busy = false
+          fail('电脑上拒绝了这次连接。')
+          return
+        }
+        if (body.status === 'expired') {
+          busy = false
+          fail('等待确认超时，请重新扫码。')
+          return
+        }
+        status.textContent = '已扫码，等待电脑上确认…'
+        setTimeout(function () { pollClaim(id) }, 1500)
+      })
+    }).catch(function () {
+      setTimeout(function () { pollClaim(id) }, 2500)
+    })
+  }
+
   function unlock(ticket) {
     if (busy) return
     busy = true
-    fail('正在解锁…')
+    fail('')
+    status.textContent = '已扫码，等待电脑上确认…'
     var nonce = b64(crypto.getRandomValues(new Uint8Array(16)))
     var ticketHash = b64(new Uint8Array(sha256.arrayBuffer(ticket)))
     var proof = b64(new Uint8Array(sha256.arrayBuffer(ticket + '|' + nonce)))
@@ -307,16 +369,44 @@ button{font:inherit;color:#e6e8eb;background:#23262c;border:1px solid #3a3f47;bo
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ ticketHash: ticketHash, nonce: nonce, proof: proof }),
     }).then(function (response) {
-      if (!response.ok) {
-        return response.json().catch(function () { return {} }).then(function (body) {
-          throw new Error(body.error || ('HTTP ' + response.status))
-        })
-      }
-      location.replace('/')
+      return response.json().catch(function () { return {} }).then(function (body) {
+        if (!response.ok) throw new Error(body.error || ('HTTP ' + response.status))
+        return body
+      })
+    }).then(function (body) {
+      if (typeof body.pending !== 'string') throw new Error('missing claim id')
+      pollClaim(body.pending)
     }).catch(function (error) {
       busy = false
+      status.textContent = ''
       fail('解锁失败：' + error.message + '\\n二维码 120 秒有效，请重新扫描或刷新二维码。')
     })
+  }
+
+  /** Re-enter with a remembered device, before showing the scanner. */
+  function tryRemember() {
+    var raw
+    try { raw = localStorage.getItem(rememberKey) } catch (error) { return Promise.resolve(false) }
+    if (!raw) return Promise.resolve(false)
+    var saved
+    try { saved = JSON.parse(raw) } catch (error) { saved = null }
+    if (!saved || typeof saved.secret !== 'string' || typeof saved.at !== 'number') {
+      try { localStorage.removeItem(rememberKey) } catch (error) { /* ignore */ }
+      return Promise.resolve(false)
+    }
+    return fetch('/__mirror/remember', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(saved),
+      cache: 'no-store',
+    }).then(function (response) {
+      if (response.ok) {
+        location.replace('/')
+        return true
+      }
+      try { localStorage.removeItem(rememberKey) } catch (error) { /* ignore */ }
+      return false
+    }, function () { return false })
   }
 
   function tick() {
@@ -406,7 +496,9 @@ button{font:inherit;color:#e6e8eb;background:#23262c;border:1px solid #3a3f47;bo
     history.replaceState(null, '', location.pathname)
     unlock(match[1])
   } else {
-    setTimeout(startCamera, 400)
+    tryRemember().then(function (ok) {
+      if (!ok) setTimeout(startCamera, 400)
+    })
   }
 })()
 </script>
@@ -451,6 +543,8 @@ function describe(runtime, options = {}) {
   const lanUrl = exposed ? lanUrlFor(host, httpsPort) : undefined
   const guard = gate === undefined ? undefined : {
     sessions: gate.sessionCount(),
+    pending: gate.pendingList().length,
+    devices: gate.devices.size,
     ticketExpiresAt: gate.ticket?.alive === true ? gate.ticket.expiresAt : undefined,
     ticketTtlMs: TICKET_TTL_MS,
   }
@@ -602,6 +696,7 @@ async function probePresence(session) {
  * @param {object} runtime - plugin runtime state.
  */
 async function sweepIdle(runtime) {
+  gate.purgePending()
   const limit = runtime.settings.idleMinutes * 60_000
   for (const session of [...gate.sessions.values()]) {
     const idle = () => Date.now() - Math.max(session.lastSeen, session.lastUserInputAt)
@@ -758,6 +853,10 @@ function resolved() {
 let gate
 /** Path that redeems a QR ticket. */
 const UNLOCK_PATH = '/__mirror/unlock'
+/** Claim polling; also where the approval hands the cookie over. */
+const PENDING_PATH = '/__mirror/pending'
+/** Remembered-device login. */
+const REMEMBER_PATH = '/__mirror/remember'
 /** Prefix of the public shell assets. */
 const ASSET_PREFIX = '/__mirror/assets/'
 /** One upstream DSH cookie, minted once with the process launch token. */
@@ -818,7 +917,7 @@ function serveAsset(name, res) {
 }
 
 /**
- * Redeem one QR ticket and mint the gate cookie.
+ * Claim one QR ticket. The claim waits for the desktop to approve it.
  * @param {import('node:http').IncomingMessage} req - unlock request.
  * @param {import('node:http').ServerResponse} res - its response.
  */
@@ -835,11 +934,64 @@ async function handleUnlock(req, res, secure) {
     json(res, 400, { error: 'body must be JSON' })
     return
   }
-  const result = gate.redeem(body ?? {}, ip, secure)
-  if (result.session === undefined) {
+  const result = gate.redeem(body ?? {}, ip, secure, String(req.headers['user-agent'] ?? ''))
+  if (result.pending === undefined) {
     const throttled = gate.noteFailure(ip)
     await new Promise((resolve) => setTimeout(resolve, FAILURE_DELAY_MS))
     json(res, throttled ? 429 : result.status, { error: throttled ? 'too many attempts; wait a minute' : result.error })
+    return
+  }
+  gate.clearFailures(ip)
+  json(res, 200, { pending: result.pending.id, expiresAt: result.pending.expiresAt })
+}
+
+/**
+ * Poll one claim from the device. The first poll after approval sets the cookie.
+ * @param {import('node:http').IncomingMessage} req - poll request.
+ * @param {import('node:http').ServerResponse} res - response.
+ */
+function handlePendingPoll(req, res) {
+  const url = new URL(req.url ?? '/', 'http://mirror.invalid')
+  const payload = gate.pollPending(url.searchParams.get('id') ?? '')
+  if (payload === undefined) {
+    json(res, 404, { error: 'unknown claim' })
+    return
+  }
+  if (payload.cookie !== undefined) {
+    res.writeHead(200, {
+      'content-type': 'application/json; charset=utf-8',
+      'cache-control': 'no-store',
+      'set-cookie': payload.cookie,
+    })
+    res.end(JSON.stringify({ status: payload.status, remember: payload.remember }))
+    return
+  }
+  json(res, 200, payload)
+}
+
+/**
+ * Redeem a remembered device.
+ * @param {import('node:http').IncomingMessage} req - request.
+ * @param {import('node:http').ServerResponse} res - response.
+ */
+async function handleRemember(req, res, secure) {
+  if (req.method !== 'POST') {
+    res.writeHead(405, { allow: 'POST' }).end()
+    return
+  }
+  const ip = req.socket.remoteAddress ?? ''
+  let body
+  try {
+    body = JSON.parse(await readBody(req, 4 * 1024))
+  } catch {
+    json(res, 400, { error: 'body must be JSON' })
+    return
+  }
+  const result = gate.remember(body?.secret, body?.at, ip, secure)
+  if (result === undefined) {
+    const throttled = gate.noteFailure(ip)
+    await new Promise((resolve) => setTimeout(resolve, FAILURE_DELAY_MS))
+    json(res, throttled ? 429 : 401, { error: 'device not remembered' })
     return
   }
   gate.clearFailures(ip)
@@ -879,6 +1031,14 @@ async function serveRequest(req, res, target, mirrorOrigin, runtime, secure) {
   const url = new URL(req.url ?? '/', 'http://mirror.invalid')
   if (url.pathname === UNLOCK_PATH) {
     await handleUnlock(req, res, secure === true)
+    return
+  }
+  if (url.pathname === PENDING_PATH) {
+    handlePendingPoll(req, res)
+    return
+  }
+  if (url.pathname === REMEMBER_PATH) {
+    await handleRemember(req, res, secure === true)
     return
   }
   if (url.pathname.startsWith(ASSET_PREFIX)) {
@@ -1132,6 +1292,7 @@ function applySettings(runtime, next, origin) {
     // Any listener change invalidates old LAN sessions and the pending ticket:
     // turning the mirror off, back on, or moving it must not resurrect access.
     gate.revoke(next.enabled ? 'restarted' : 'disabled')
+    persistDevices()
     if (next.enabled) {
       await startMirror(runtime, origin)
     } else {
@@ -1174,7 +1335,7 @@ export function apply(ctx, config) {
     return
   }
   hostContext = ctx
-  gate = new LanGate()
+  gate = new LanGate(readDevices())
 
   const route = (path, handler) => ctx.effect(
     () => ctx.webServer.register({ kind: 'exact', path, handler }),
@@ -1266,8 +1427,65 @@ export function apply(ctx, config) {
       return
     }
     const revoked = gate.revoke()
+    persistDevices()
     broadcast(runtime)
     json(res, 200, { ok: true, revoked, ...describe(runtime) })
+  })
+
+  route('/ui-port-mirror/pending', (req, res) => {
+    if (!settingsOnly(req, res)) return
+    if (req.method === 'GET') {
+      json(res, 200, {
+        pending: gate.pendingList(),
+        devices: gate.deviceRecords().map((device) => ({
+          id: device.id,
+          label: device.label,
+          at: device.at,
+          createdAt: device.createdAt,
+          lastSeen: device.lastSeen,
+        })),
+        ...describe(runtime),
+      })
+      return
+    }
+    if (req.method !== 'POST') {
+      res.writeHead(405).end()
+      return
+    }
+    const requestOrigin = req.headers.origin
+    if (requestOrigin !== undefined && requestOrigin !== origin && requestOrigin !== 'dsh-app://app') {
+      res.writeHead(403).end()
+      return
+    }
+    if (req.headers['x-dsh-ui-port-mirror'] !== token) {
+      res.writeHead(403).end()
+      return
+    }
+    readBody(req, 8 * 1024).then((text) => {
+      let body
+      try {
+        body = text === '' ? {} : JSON.parse(text)
+      } catch {
+        json(res, 400, { error: 'body must be JSON' })
+        return
+      }
+      if (typeof body?.id !== 'string') {
+        json(res, 400, { error: 'id is required' })
+        return
+      }
+      const approved = body.approve !== false
+      const decided = gate.decide(body.id, approved, body.remember === true)
+      if (!decided) {
+        json(res, 409, { error: 'claim already settled or expired' })
+        return
+      }
+      if (approved && body.remember === true) persistDevices()
+      broadcast(runtime)
+      json(res, 200, { ok: true, pending: gate.pendingList(), ...describe(runtime) })
+    }, (error) => {
+      json(res, 400, { error: error instanceof Error ? error.message : String(error) })
+      req.destroy()
+    })
   })
 
   route(TOKEN_PATH, (req, res) => {

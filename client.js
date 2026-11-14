@@ -39,6 +39,11 @@ window.__ModuleLoader__.load({
       qrRefresh: 'New QR',
       revoke: 'Invalidate all devices',
       sessions: (options) => `${String(options.count)} active session(s)`,
+      devices: (options) => `${String(options.count)} remembered device(s)`,
+      pendingTitle: 'Waiting for approval',
+      rememberDevice: 'Remember this device',
+      approve: 'Allow',
+      deny: 'Deny',
       lanLinkLabel: 'LAN link (with login token)',
       copy: 'Copy', copied: 'Copied',
       exposureWarn: 'Any device on the network that reaches this port sees the login page only; access requires scanning the one-time QR above. Invalidate all devices to close every session at once.',
@@ -47,6 +52,7 @@ window.__ModuleLoader__.load({
       portInvalid: 'The port must be an integer from 1 to 65535.',
       tokenMissing: 'No submit token was returned. Try again.',
       shortLabel: 'Port mirror', onShort: 'On', offShort: 'Off', confirmShort: 'Stop?',
+      pendingShort: 'pending',
       qrHoverTitle: 'Scan to open on your phone',
       footer: 'The port binds to the loopback address only; it is released as soon as the plugin stops or is disabled.',
     }
@@ -72,6 +78,11 @@ window.__ModuleLoader__.load({
       qrRefresh: '刷新二维码',
       revoke: '让所有设备失效',
       sessions: (options) => `当前 ${String(options.count)} 个会话`,
+      devices: (options) => `已记住 ${String(options.count)} 台设备`,
+      pendingTitle: '等待确认的设备',
+      rememberDevice: '记住这台设备',
+      approve: '允许',
+      deny: '拒绝',
       lanLinkLabel: '局域网链接（含登录令牌）',
       copy: '复制', copied: '已复制',
       exposureWarn: '同网段的设备打开这个端口只会看到扫码页；必须扫上面的一次性二维码才能进入。要一次性关掉所有设备，点「让所有设备失效」。',
@@ -80,6 +91,7 @@ window.__ModuleLoader__.load({
       portInvalid: '端口需要是 1–65535 之间的整数。',
       tokenMissing: '没有拿到提交令牌，请重试。',
       shortLabel: '端口镜像', onShort: '开', offShort: '关', confirmShort: '确认关闭？',
+      pendingShort: '待确认',
       qrHoverTitle: '扫码在手机上打开',
       footer: '端口只绑定在本机回环地址；插件停止或被禁用时端口立即释放。',
     }
@@ -171,6 +183,10 @@ window.__ModuleLoader__.load({
       qrBox: {
         display: 'flex', gap: '14px', alignItems: 'flex-start', padding: '10px 12px',
         border: `1px solid ${palette.border}`, borderRadius: '8px', background: palette.base,
+      },
+      pendingRow: {
+        display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '10px',
+        padding: '10px 0', borderTop: `1px solid ${palette.border}`,
       },
       switch: {
         position: 'relative', width: '34px', height: '20px', flex: 'none', padding: 0,
@@ -438,9 +454,10 @@ window.__ModuleLoader__.load({
         void post({ enabled: false })
       }
 
+      const pendingCount = state?.guard?.pending ?? 0
       const title = pending
         ? t('confirmStop')
-        : `${t('shortLabel')} · ${enabled ? t('enabled') : t('stopped')}`
+        : `${t('shortLabel')} · ${enabled ? t('enabled') : t('stopped')}${pendingCount > 0 ? ` · ${t('pendingShort')} ${String(pendingCount)}` : ''}`
       const label = pending
         ? t('confirmShort')
         : wide
@@ -481,7 +498,7 @@ window.__ModuleLoader__.load({
           },
         },
         h('span', {
-          style: styles.dot(pending ? palette.warn : listening ? palette.success : palette.strongBorder),
+          style: styles.dot(pending || pendingCount > 0 ? palette.warn : listening ? palette.success : palette.strongBorder),
         }),
         wide ? h('span', { style: { minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, label) : null,
       )
@@ -519,6 +536,9 @@ window.__ModuleLoader__.load({
       const [busy, setBusy] = useState(false)
       const [pendingOff, setPendingOff] = useState(false)
       const [qrTick, setQrTick] = useState(0)
+      const [pendingClaims, setPendingClaims] = useState([])
+      const [deviceCount, setDeviceCount] = useState(0)
+      const [rememberDevice, setRememberDevice] = useState(true)
       const alive = useRef(true)
       const busyRef = useRef(false)
       const tokenRef = useRef('')
@@ -550,6 +570,33 @@ window.__ModuleLoader__.load({
       useEffect(() => watchState((next) => {
         if (alive.current) setState(next)
       }), [])
+
+      const refreshPending = async () => {
+        try {
+          const response = await fetch('/ui-port-mirror/pending', { cache: 'no-store' })
+          const payload = await readJson(response)
+          if (!alive.current || !response.ok) return
+          if (Array.isArray(payload.pending)) setPendingClaims(payload.pending)
+          if (typeof payload.devices === 'number') setDeviceCount(payload.devices)
+        } catch {
+          // Keep the previous list; the next tick retries.
+        }
+      }
+
+      useEffect(() => {
+        void refreshPending()
+        const timer = setInterval(() => {
+          void refreshPending()
+        }, 2000)
+        return () => clearInterval(timer)
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+      }, [])
+
+      const decide = (id, approve) => {
+        void postSettings('/ui-port-mirror/pending', () => {
+          void refreshPending()
+        }, { id, approve, remember: rememberDevice })
+      }
 
       // Keep the shown QR alive: tickets expire after 120 s, so re-request the
       // image periodically; the endpoint only mints a new ticket when the old
@@ -671,7 +718,7 @@ window.__ModuleLoader__.load({
       }
 
       /** POST one settings-only action with the page token, then refresh state. */
-      const postSettings = async (path, after) => {
+      const postSettings = async (path, after, body) => {
         if (busyRef.current) return
         busyRef.current = true
         setBusy(true)
@@ -689,7 +736,7 @@ window.__ModuleLoader__.load({
             method: 'POST',
             cache: 'no-store',
             headers: { 'content-type': 'application/json', [TOKEN_HEADER]: token },
-            body: '{}',
+            body: JSON.stringify(body ?? {}),
           })
           const payload = await readJson(response)
           if (!response.ok) {
@@ -916,6 +963,7 @@ window.__ModuleLoader__.load({
                         style: { ...styles.danger, opacity: busy ? 0.55 : 1 },
                       }, t('revoke'))),
                     h('span', { style: styles.hint }, t('sessions', { count: state.guard?.sessions ?? 0 })),
+                    h('span', { style: styles.hint }, t('devices', { count: state.guard?.devices ?? 0 })),
                     h('span', { style: styles.hint }, t('certNote'))))
               : null,
             state.exposed === true
@@ -926,12 +974,41 @@ window.__ModuleLoader__.load({
               : null)
         : null
 
+      const pendingBlock = state?.exposed === true && pendingClaims.length > 0
+        ? h('div', { style: styles.panel },
+            h('span', { style: styles.label }, t('pendingTitle')),
+            pendingClaims.map((item) => h('div', { key: item.id, style: styles.pendingRow },
+              h('div', { style: styles.stack },
+                h('span', { style: styles.label }, item.ip || '?'),
+                h('span', { style: styles.hint }, String(item.userAgent || '').slice(0, 90)),
+                h('span', { style: styles.hint }, new Date(item.createdAt).toLocaleTimeString())),
+              h('label', { style: styles.hint },
+                h('input', {
+                  type: 'checkbox',
+                  checked: rememberDevice,
+                  onChange: (event) => setRememberDevice(event.target.checked),
+                  style: { marginRight: '6px' },
+                }),
+                t('rememberDevice')),
+              h('button', {
+                type: 'button',
+                onClick: () => decide(item.id, true),
+                style: { ...styles.primary, cursor: 'pointer' },
+              }, t('approve')),
+              h('button', {
+                type: 'button',
+                onClick: () => decide(item.id, false),
+                style: styles.danger,
+              }, t('deny')))))
+        : null
+
       return h('div', { style: styles.page },
         h('h2', { style: styles.heading }, t('title')),
         h('p', { style: styles.intro }, t('intro')),
         banner,
         !state && !loadError ? h('div', { style: styles.footer }, t('loading')) : null,
         panel,
+        pendingBlock,
         statusBlock,
         saveError ? h('div', { style: styles.errorText }, saveError) : null,
         h('div', { style: styles.footer }, t('footer')))
