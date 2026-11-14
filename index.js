@@ -165,7 +165,9 @@ function normalize(value) {
   const rawIdle = preferred.idleMinutes
   const idleMinutes = Number.isInteger(rawIdle) && rawIdle >= 1 && rawIdle <= 1440 ? rawIdle : DEFAULTS.idleMinutes
   if (rawIdle !== undefined && idleMinutes !== rawIdle) problems.push(`idleMinutes must be an integer from 1 to 1440; using ${DEFAULTS.idleMinutes}`)
-  return { settings: { enabled, host, port, httpsPort, idleMinutes }, problems }
+  const tlsCertFile = typeof preferred.tlsCertFile === 'string' ? preferred.tlsCertFile.trim() : ''
+  const tlsKeyFile = typeof preferred.tlsKeyFile === 'string' ? preferred.tlsKeyFile.trim() : ''
+  return { settings: { enabled, host, port, httpsPort, idleMinutes, tlsCertFile, tlsKeyFile }, problems }
 }
 
 /** Current mirror listener and the sockets it owns. */
@@ -556,6 +558,9 @@ function describe(runtime, options = {}) {
     host,
     listening: runtime.listening,
     tls: mirror?.https === true,
+    tlsSource: runtime.tlsSource,
+    tlsCertFile: runtime.settings.tlsCertFile,
+    tlsKeyFile: runtime.settings.tlsKeyFile,
     url: runtime.listening ? `http://${urlHost(host)}:${String(port)}/` : undefined,
     lanUrl,
     exposed,
@@ -1247,9 +1252,14 @@ async function startMirror(runtime, origin) {
   servers.push(plain)
 
   let httpsError
+  runtime.tlsSource = undefined
   if (lan) {
     try {
-      const material = ensureCertificate(join(dirname(stateFile()), 'dsh-ui-port-mirror', 'tls'), certificateAddresses())
+      const material = ensureCertificate(join(dirname(stateFile()), 'dsh-ui-port-mirror', 'tls'), certificateAddresses(), {
+        certFile: runtime.settings.tlsCertFile,
+        keyFile: runtime.settings.tlsKeyFile,
+      })
+      runtime.tlsSource = material.source
       const secure = makeListener(material, sockets, target, mirrorOrigin, runtime)
       const secureFailure = await listen(secure, host, httpsPort)
       if (secureFailure !== undefined) {
@@ -1286,6 +1296,8 @@ function applySettings(runtime, next, origin) {
       || next.port !== runtime.settings.port
       || next.httpsPort !== runtime.settings.httpsPort
       || next.host !== runtime.settings.host
+      || next.tlsCertFile !== runtime.settings.tlsCertFile
+      || next.tlsKeyFile !== runtime.settings.tlsKeyFile
     runtime.settings = next
     if (!changed) return
     await stopMirror('settings changed')
