@@ -110,6 +110,20 @@ pwsh -File packaging\build.ps1      # 加 -KeepStage 保留 dist\stage 供检查
 
 打包源在 `packaging\skill\`（SKILL.md 与 references 是手写文件，`plugin\` 里的 tgz 由脚本放入），版本号取自 `package.json`。升级插件时：改代码 → 改 `package.json` 的 `version` → 重跑脚本 → 提交（`dist\` 不进 git）。SKILL.md 里写死的测试版本是 **DSH 0.2.2-rc.3**，换大版本要回来复核。
 
+## 依赖
+
+**没有第三方依赖，也不依赖其它插件。** 证书由 Node 内置 `crypto` 生成（不调 OpenSSL），客户端只用宿主模块表里的 React，其余都在包里 vendored。它用到的全是 **DSH 自带的东西**，按名字从安装里解析（`node_modules` 里的副本不会被使用）：
+
+| 依赖 | 声明方式 | 缺了会怎样 |
+|---|---|---|
+| Host `webServer` | `export const inject = ['webServer']` | 插件根本不激活（唯一必需注入） |
+| Host `connection.authenticatedUrl` | 按请求惰性 `ctx.get('connection')`，**故意不注入** | 仍能反代，但 `state.tokenExchange=false`，回环未登录不再换 token |
+| Client `slots` / `locale` | 客户端 `inject: ['slots','locale']` | 客户端半不注册：没有设置页与侧边栏开关（Host 镜像仍工作） |
+| `@deepseek-ai/dsh-client-ui-settings` | `package.json` 的 `dsh.client.inject` | 客户端半不进入页面 |
+| 槽位 `settings.section` / `sidebar.footer.action` / `shell.overlay` | 三次 `ctx.slots.inject` | 只缺对应控件，其余不受影响 |
+
+在 **DSH 0.2.2-rc.3** 上验证；`package.json` 没有声明 `engines.dsh`，所以换大版本时先核对这些接口与槽位名。
+
 ## 验收
 
 ```sh

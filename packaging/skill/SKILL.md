@@ -21,6 +21,22 @@ What it does: the Host keeps its own listener (`127.0.0.1:<GUI port>`); the plug
 
 The tarball's manifest is `@local/dsh-ui-port-mirror` 0.2.0 (bundle row id `ui-port-mirror`). It carries no npm dependencies: `client.js` requires `react` from the Host's own Client bundle, everything else is vendored under `vendor/`.
 
+## Dependencies
+
+`plugin/` needs nothing else installed: no other DSH plugin, no npm package, no external binary (the certificate is built by `node:crypto`). Everything it uses ships with DSH and is resolved from the installation, never from this package:
+
+| Dependency | Declaration | Without it |
+|---|---|---|
+| `webServer` Host service | `export const inject = ['webServer']` in `index.js` | the plugin never activates — this is its only required inject |
+| `connection.authenticatedUrl` | read lazily through `ctx.get('connection')`, deliberately not injected | the mirror still proxies, but `state.tokenExchange` becomes `false` and an unauthenticated loopback navigation is no longer exchanged for a login token |
+| Client services `slots`, `locale` | `inject: ['slots', 'locale']` in the client factory | the Client half cannot register: no Settings section, no sidebar toggle (the Host mirror keeps working) |
+| Client package `@deepseek-ai/dsh-client-ui-settings` | `dsh.client.inject` in `package.json` | the Client half is not composed into the page |
+| Slots `settings.section`, `sidebar.footer.action`, `shell.overlay` | three `ctx.slots.inject` calls | only that control is absent; the rest is unaffected |
+| `react` | `require('react')` from the browser module table | the Client half fails to load |
+| DSH version | verified on `0.2.2-rc.3`; the package declares no `engines.dsh` | another release may move any of the above; check the `@deepseek-ai/dsh` version and the checks below before installing, and expect either no mirror or a mirror without its UI |
+
+Do not satisfy these by copying them into the package or by installing another plugin: shipped packages are looked up by name from the DSH installation, so a copy inside the tarball is dead weight, and no local plugin provides `webServer`, `connection`, `slots` or the settings section. On any DSH with the Web GUI, `install_bundle` is the only step.
+
 ## Install
 
 1. Resolve this skill's directory (the folder containing this file) and use the **absolute** path of `plugin/dsh-ui-port-mirror-0.2.0.tgz`.
