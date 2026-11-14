@@ -29,6 +29,9 @@ const needles = [
   'devices',
   'pendingShort',
   'data-uipm-qr-pop',
+  'requestTitle',
+  'shell.overlay',
+  'ui-port-mirror-request',
 ]
 for (const needle of needles) {
   console.log(`  ${needle}: ${text.includes(needle)}`)

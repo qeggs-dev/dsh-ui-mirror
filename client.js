@@ -41,6 +41,7 @@ window.__ModuleLoader__.load({
       sessions: (options) => `${String(options.count)} active session(s)`,
       devices: (options) => `${String(options.count)} remembered device(s)`,
       pendingTitle: 'Waiting for approval',
+      requestTitle: 'A device wants to connect',
       rememberDevice: 'Remember this device',
       approve: 'Allow',
       deny: 'Deny',
@@ -80,6 +81,7 @@ window.__ModuleLoader__.load({
       sessions: (options) => `当前 ${String(options.count)} 个会话`,
       devices: (options) => `已记住 ${String(options.count)} 台设备`,
       pendingTitle: '等待确认的设备',
+      requestTitle: '有设备请求连接',
       rememberDevice: '记住这台设备',
       approve: '允许',
       deny: '拒绝',
@@ -188,6 +190,15 @@ window.__ModuleLoader__.load({
         display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '10px',
         padding: '10px 0', borderTop: `1px solid ${palette.border}`,
       },
+      requestCard: {
+        position: 'fixed', right: '18px', bottom: '18px', zIndex: 2147483500,
+        width: '360px', maxWidth: 'calc(100vw - 36px)', padding: '12px 14px',
+        display: 'flex', flexDirection: 'column', gap: '10px', borderRadius: '12px',
+        background: palette.surface, border: `1px solid ${palette.strongBorder}`,
+        boxShadow: '0 16px 40px rgba(0,0,0,.35)', pointerEvents: 'auto',
+      },
+      requestTitle: { fontSize: '13px', fontWeight: 600, color: palette.text },
+      requestRow: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px' },
       switch: {
         position: 'relative', width: '34px', height: '20px', flex: 'none', padding: 0,
         border: `1px solid ${palette.border}`, borderRadius: '10px', background: palette.surface2,
@@ -502,6 +513,96 @@ window.__ModuleLoader__.load({
         }),
         wide ? h('span', { style: { minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, label) : null,
       )
+    }
+
+    /**
+     * Frame-wide popup for a device that scanned a QR and is waiting for the
+     * desktop to allow it. Polls the Host directly so it works without the
+     * settings panel being open.
+     */
+    function PendingApproval({ t }) {
+      const [claims, setClaims] = useState([])
+      const [remember, setRemember] = useState(true)
+      const [busy, setBusy] = useState(false)
+      const alive = useRef(true)
+      const tokenRef = useRef('')
+
+      useEffect(() => {
+        alive.current = true
+        const refresh = async () => {
+          try {
+            const response = await fetch('/ui-port-mirror/pending', { cache: 'no-store' })
+            if (!response.ok) return
+            const payload = await readJson(response)
+            if (alive.current && Array.isArray(payload.pending)) setClaims(payload.pending)
+          } catch {
+            // The next tick retries.
+          }
+        }
+        void refresh()
+        const timer = setInterval(() => {
+          void refresh()
+        }, 2000)
+        return () => {
+          alive.current = false
+          clearInterval(timer)
+        }
+      }, [])
+
+      const decide = async (id, approve) => {
+        if (busy) return
+        setBusy(true)
+        try {
+          let token = tokenRef.current
+          if (token === '') {
+            const response = await fetch(TOKEN_URL, { cache: 'no-store' })
+            const payload = await readJson(response)
+            token = typeof payload?.token === 'string' ? payload.token : ''
+            if (token === '') throw new Error('no token')
+            tokenRef.current = token
+          }
+          const response = await fetch('/ui-port-mirror/pending', {
+            method: 'POST',
+            cache: 'no-store',
+            headers: { 'content-type': 'application/json', [TOKEN_HEADER]: token },
+            body: JSON.stringify({ id, approve, remember }),
+          })
+          if (response.status === 403) tokenRef.current = ''
+          if (alive.current) setClaims((current) => current.filter((item) => item.id !== id))
+        } catch {
+          // A failed decision simply leaves the claim for the next poll.
+        } finally {
+          if (alive.current) setBusy(false)
+        }
+      }
+
+      if (claims.length === 0) return null
+      return h('div', { style: styles.requestCard },
+        h('div', { style: styles.requestTitle }, t('requestTitle')),
+        claims.map((item) => h('div', { key: item.id, style: styles.requestRow },
+          h('div', { style: styles.stack },
+            h('span', { style: styles.label }, item.ip || '?'),
+            h('span', { style: styles.hint }, String(item.userAgent || '').slice(0, 70))),
+          h('label', { style: styles.hint },
+            h('input', {
+              type: 'checkbox',
+              checked: remember,
+              onChange: (event) => setRemember(event.target.checked),
+              style: { marginRight: '6px' },
+            }),
+            t('rememberDevice')),
+          h('button', {
+            type: 'button',
+            disabled: busy,
+            onClick: () => void decide(item.id, true),
+            style: { ...styles.primary, cursor: 'pointer', opacity: busy ? 0.6 : 1 },
+          }, t('approve')),
+          h('button', {
+            type: 'button',
+            disabled: busy,
+            onClick: () => void decide(item.id, false),
+            style: { ...styles.danger, opacity: busy ? 0.6 : 1 },
+          }, t('deny')))))
     }
 
     class Boundary extends React.Component {
@@ -1020,6 +1121,13 @@ window.__ModuleLoader__.load({
         const t = makeTranslator(ctx)
         const Page = (ownerProps) => h(Boundary, null, h(SettingsPage, { ...ownerProps, t }))
         const Toggle = (ownerProps) => h(FooterToggle, { ...ownerProps, t })
+        const Request = (ownerProps) => h(PendingApproval, { ...ownerProps, t })
+        ctx.slots.inject('shell.overlay', () =>
+          ctx.slots.register(
+            { name: 'shell.overlay', id: 'ui-port-mirror-request', order: 30, label: () => t('requestTitle') },
+            Request,
+          ),
+        )
         ctx.slots.inject('sidebar.footer.action', () =>
           ctx.slots.register(
             { name: 'sidebar.footer.action', id: 'ui-port-mirror', order: 10, label: () => t('shortLabel') },
