@@ -287,13 +287,16 @@ async function call(endpoint, args) {
 }
 log('origin=' + location.origin)
 log('ua=' + navigator.userAgent)
+fetch('/__mirror/presence').then(function (r) {
+  log('presence=' + r.status + (r.status === 401 ? '  （未登录：请先扫码进入应用，再开本页）' : '  （已登录）'))
+}).catch(function (e) { log('presence=ERR ' + e.message) })
 call('settings/describe')
 call('session/modelCatalog')
 call('agentPresets/list')
 const socket = new WebSocket('wss://' + location.host + '/api/remote.mux')
 socket.onopen = function () { log('ws open'); socket.close() }
 socket.onerror = function () { log('ws error') }
-socket.onclose = function (event) { log('ws close ' + event.code) }
+socket.onclose = function (event) { log('ws close code=' + event.code + ' reason=' + event.reason) }
 </script>
 </body></html>`
 }
