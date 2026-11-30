@@ -283,6 +283,25 @@
   pokeIfStuck(10000)
   pokeIfStuck(16000)
 
+  // First LAN loads occasionally stay on "refreshing the model list" until the
+  // page is reloaded; a reload is exactly what switching away and back does.
+  // Do it once per browsing session, never in a loop.
+  setTimeout(function () {
+    var text = document.body && document.body.innerText ? document.body.innerText : ''
+    if (text.indexOf('正在刷新模型列表') === -1 && text.indexOf('Loading models') === -1) return
+    var key = 'uipm.boot-reloaded'
+    try {
+      if (sessionStorage.getItem(key) === '1') return
+      sessionStorage.setItem(key, '1')
+    } catch (error) {
+      // Storage blocked: skip rather than risk a reload loop.
+      return
+    }
+    recordError({ type: 'reload', message: 'still refreshing models after 8s; reloading once', source: location.href, line: 0, stack: '' })
+    flushErrors()
+    setTimeout(function () { location.reload() }, 400)
+  }, 8000)
+
   var source
   function connect() {
     source = new EventSource('/__mirror/presence')
