@@ -57,6 +57,8 @@ const EVENTS_PATH = '/ui-port-mirror/events'
 const trafficLog = []
 /** How many traffic entries are kept. */
 const TRAFFIC_LIMIT = 80
+/** Page errors reported by the injected presence script. */
+const clientErrors = []
 
 /**
  * Record one proxied API request (LAN only).
@@ -765,6 +767,45 @@ async function sweepIdle(runtime) {
   }
 }
 
+/**
+ * Record page errors reported by the injected presence script.
+ * @param {import('node:http').IncomingMessage} req - the POST request.
+ * @param {import('node:http').ServerResponse} res - the response.
+ */
+async function handleClientErrors(req, res) {
+  if (req.method !== 'POST') {
+    res.writeHead(405, { 'content-length': '0' }).end()
+    return
+  }
+  const chunks = []
+  let size = 0
+  for await (const chunk of req) {
+    size += chunk.byteLength
+    if (size > 64 * 1024) break
+    chunks.push(chunk)
+  }
+  let parsed
+  try {
+    parsed = JSON.parse(Buffer.concat(chunks).toString('utf8'))
+  } catch {
+    parsed = undefined
+  }
+  const list = Array.isArray(parsed?.errors) ? parsed.errors.slice(0, 20) : []
+  for (const item of list) {
+    clientErrors.push({
+      at: Date.now(),
+      ip: String(req.socket.remoteAddress ?? ''),
+      type: String(item?.type ?? '').slice(0, 40),
+      message: String(item?.message ?? '').slice(0, 500),
+      source: String(item?.source ?? '').slice(0, 200),
+      line: Number(item?.line ?? 0),
+      stack: String(item?.stack ?? '').slice(0, 800),
+    })
+    if (clientErrors.length > 50) clientErrors.shift()
+  }
+  json(res, 200, { ok: true, stored: list.length })
+}
+
 /** Forward one ordinary HTTP request to the real listener. */
 function proxyRequest(req, res, target, mirrorOrigin, runtime, lan) {
   const lanPeer = !isLoopbackAddress(req.socket.remoteAddress)
@@ -1133,6 +1174,10 @@ async function serveRequest(req, res, target, mirrorOrigin, runtime, secure) {
     res.end(diagPage())
     return
   }
+  if (url.pathname === '/__mirror/errors') {
+    await handleClientErrors(req, res)
+    return
+  }
   if (url.pathname === UNLOCK_PATH) {
     await handleUnlock(req, res, secure === true)
     return
@@ -1478,6 +1523,15 @@ export function apply(ctx, config) {
     }
     return true
   }
+
+  route('/ui-port-mirror/client-errors', (req, res) => {
+    if (req.method !== 'GET') {
+      res.writeHead(405).end()
+      return
+    }
+    if (!settingsOnly(req, res)) return
+    json(res, 200, { errors: clientErrors.slice(-40) })
+  })
 
   route('/ui-port-mirror/traffic', (req, res) => {
     if (req.method !== 'GET') {

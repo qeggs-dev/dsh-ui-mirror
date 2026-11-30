@@ -92,6 +92,57 @@
     }).catch(function () {})
   }
 
+  // Page errors are the only way to see why a LAN client misbehaves without a
+  // console, so forward them in batches; the message body never contains input.
+  var errorQueue = []
+  var errorTimer = null
+
+  function flushErrors() {
+    errorTimer = null
+    if (errorQueue.length === 0) return
+    var batch = errorQueue.splice(0, 20)
+    var payload = JSON.stringify({ errors: batch })
+    try {
+      if (navigator.sendBeacon !== undefined) {
+        navigator.sendBeacon('/__mirror/errors', new Blob([payload], { type: 'application/json' }))
+        return
+      }
+    } catch (error) {
+      // Fall through to fetch.
+    }
+    fetch('/__mirror/errors', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: payload,
+      cache: 'no-store',
+    }).catch(function () {})
+  }
+
+  function recordError(entry) {
+    if (errorQueue.length >= 40) return
+    errorQueue.push(entry)
+    if (errorTimer === null) errorTimer = setTimeout(flushErrors, 2000)
+  }
+
+  window.addEventListener('error', function (event) {
+    recordError({
+      type: 'error',
+      message: String(event.message || ''),
+      source: String(event.filename || ''),
+      line: event.lineno || 0,
+      stack: event.error && event.error.stack ? String(event.error.stack).slice(0, 800) : '',
+    })
+  })
+  window.addEventListener('unhandledrejection', function (event) {
+    var reason = event.reason
+    recordError({
+      type: 'rejection',
+      message: String(reason && reason.message ? reason.message : reason),
+      stack: reason && reason.stack ? String(reason.stack).slice(0, 800) : '',
+    })
+  })
+  window.addEventListener('pagehide', flushErrors)
+
   var source
   function connect() {
     source = new EventSource('/__mirror/presence')
