@@ -982,10 +982,12 @@ function proxyRequest(req, res, target, mirrorOrigin, runtime, lan) {
       if (lanPeer) {
         // The page reports desensitized input so the Host can tell an idle tab
         // from one the user is still driving.
-        const injected = body.toString('utf8').replace(
-          '</body>',
-          '<script src="/__mirror/assets/presence.js?v=7" defer></script></body>',
-        )
+        // Inject before the app's module scripts: the script wraps WebSocket,
+        // which only works if it runs first.
+        const marker = body.toString('utf8').indexOf('<head>')
+        const injected = marker === -1
+          ? `<script src="/__mirror/assets/presence.js?v=8"></script>${body.toString('utf8')}`
+          : body.toString('utf8').replace('<head>', `<head><script src="/__mirror/assets/presence.js?v=8"></script>`)
         body = Buffer.from(injected, 'utf8')
       }
       const rewrittenHeaders = { ...headersOut }

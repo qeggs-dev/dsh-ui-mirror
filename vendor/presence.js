@@ -283,24 +283,46 @@
   pokeIfStuck(10000)
   pokeIfStuck(16000)
 
-  // First LAN loads occasionally stay on "refreshing the model list" until the
-  // page is reloaded; a reload is exactly what switching away and back does.
-  // Do it once per browsing session, never in a loop.
+  // First LAN loads can finish before the client modules have registered their
+  // stream handlers, so the mux's first ready frame reaches nobody and every
+  // catalog stays on "refreshing". Closing that socket once forces the client's
+  // own reconnect, which is exactly what switching away and back does.
+  var NativeWebSocket = window.WebSocket
+  var muxSockets = []
+  if (typeof NativeWebSocket === 'function') {
+    var WrappedWebSocket = function (url, protocols) {
+      var socket = protocols === undefined ? new NativeWebSocket(url) : new NativeWebSocket(url, protocols)
+      try {
+        if (String(url).indexOf('/api/remote.mux') !== -1) muxSockets.push(socket)
+      } catch (error) {
+        // Ignore.
+      }
+      return socket
+    }
+    WrappedWebSocket.prototype = NativeWebSocket.prototype
+    WrappedWebSocket.CONNECTING = 0
+    WrappedWebSocket.OPEN = 1
+    WrappedWebSocket.CLOSING = 2
+    WrappedWebSocket.CLOSED = 3
+    window.WebSocket = WrappedWebSocket
+  }
+
   setTimeout(function () {
-    var text = document.body && document.body.innerText ? document.body.innerText : ''
-    if (text.indexOf('正在刷新模型列表') === -1 && text.indexOf('Loading models') === -1) return
-    var key = 'uipm.boot-reloaded'
     try {
+      var text = document.body && document.body.innerText ? document.body.innerText : ''
+      if (text.indexOf('正在刷新') === -1) return
+      var key = 'uipm.ws-bounced'
       if (sessionStorage.getItem(key) === '1') return
       sessionStorage.setItem(key, '1')
+      var socket = muxSockets.filter(function (item) { return item.readyState === 1 })[0]
+      if (!socket) return
+      recordError({ type: 'ws-bounce', message: 'closing the first mux socket so it reconnects', source: location.href, line: 0, stack: '' })
+      flushErrors()
+      socket.close()
     } catch (error) {
-      // Storage blocked: skip rather than risk a reload loop.
-      return
+      // Ignore.
     }
-    recordError({ type: 'reload', message: 'still refreshing models after 8s; reloading once', source: location.href, line: 0, stack: '' })
-    flushErrors()
-    setTimeout(function () { location.reload() }, 400)
-  }, 8000)
+  }, 3500)
 
   var source
   function connect() {
