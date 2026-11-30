@@ -18,6 +18,7 @@
  * without editing the profile patch.
  */
 import http from 'node:http'
+import http2 from 'node:http2'
 import https from 'node:https'
 import { isIP } from 'node:net'
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
@@ -841,7 +842,7 @@ function proxyRequest(req, res, target, mirrorOrigin, runtime, lan) {
 
   const headers = {}
   for (const [key, value] of Object.entries(req.headers)) {
-    if (value === undefined || HOP_BY_HOP.has(key) || key === 'x-uipm-remote') continue
+    if (key.startsWith(':') || value === undefined || HOP_BY_HOP.has(key) || key === 'x-uipm-remote') continue
     headers[key] = value
   }
   // Force an identity body so the index can be rewritten; assets are cheap here.
@@ -918,7 +919,9 @@ function proxyRequest(req, res, target, mirrorOrigin, runtime, lan) {
 
     const headersOut = {}
     for (const [key, value] of Object.entries(upstreamRes.headers)) {
-      if (value === undefined || key === 'connection' || key === 'transfer-encoding') continue
+      const name = key.toLowerCase()
+      // HTTP/2 responses reject HTTP/1 connection-specific headers outright.
+      if (value === undefined || name === 'connection' || name === 'transfer-encoding' || name === 'keep-alive' || name === 'upgrade' || name === 'proxy-connection') continue
       headersOut[key] = value
     }
 
@@ -1330,7 +1333,7 @@ function proxyUpgrade(req, socket, head, target, lan) {
   const rewritten = !isLoopbackHostHeader(req.headers.host)
   const headers = {}
   for (const [key, value] of Object.entries(req.headers)) {
-    if (value === undefined || key === 'x-uipm-remote') continue
+    if (key.startsWith(':') || value === undefined || key === 'x-uipm-remote') continue
     headers[key] = value
   }
   if (rewritten) {
@@ -1444,9 +1447,20 @@ function makeListener(tls, sockets, target, mirrorOrigin, runtime) {
       if (!res.headersSent) res.writeHead(500).end()
     })
   }
-  const server = secure
-    ? https.createServer({ key: tls.key, cert: tls.cert }, handler)
-    : http.createServer(handler)
+  let server
+  if (secure) {
+    // HTTP/2 multiplexing is required here: the app keeps several long-lived
+    // event streams open, and an HTTP/1.1 browser allows only six connections
+    // per host, so every other request waits until one of them ends.
+    // `allowHTTP1` keeps plain HTTP/1.1 clients (and WebSocket upgrades)
+    // working, and Node's compatibility layer maps h2 streams onto the same
+    // request/response objects the proxy already handles.
+    server = http2.createSecureServer({ key: tls.key, cert: tls.cert, allowHTTP1: true })
+    server.on('request', handler)
+    server.on('sessionError', () => undefined)
+  } else {
+    server = http.createServer(handler)
+  }
   server.on('connection', (socket) => {
     sockets.add(socket)
     socket.on('close', () => sockets.delete(socket))
