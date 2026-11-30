@@ -382,6 +382,27 @@ button{font:inherit;color:#e6e8eb;background:#23262c;border:1px solid #3a3f47;bo
   var rememberKey = 'uipm.remember'
 
   /** Ask the Host for a decision on a scanned claim, then enter or explain. */
+  function awaitCookie(attempt) {
+    // Exercise the real proxy path once, so the app's first requests do not
+    // race the cookie commit or the proxy's upstream cookie exchange.
+    fetch('/api/settings/describe', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ type: 'client-request', rpcId: 'ready-' + String(Date.now()), method: 'settings/describe', payload: { args: {} } }),
+      cache: 'no-store',
+    }).then(function (response) {
+      if (response.ok) {
+        location.replace('/')
+        return
+      }
+      if (attempt < 10) setTimeout(function () { awaitCookie(attempt + 1) }, 150)
+      else location.replace('/')
+    }).catch(function () {
+      if (attempt < 10) setTimeout(function () { awaitCookie(attempt + 1) }, 200)
+      else location.replace('/')
+    })
+  }
+
   function pollClaim(id) {
     fetch('/__mirror/pending?id=' + encodeURIComponent(id), { cache: 'no-store' }).then(function (response) {
       return response.json().catch(function () { return {} }).then(function (body) {
@@ -390,7 +411,10 @@ button{font:inherit;color:#e6e8eb;background:#23262c;border:1px solid #3a3f47;bo
           if (body.remember) {
             try { localStorage.setItem(rememberKey, JSON.stringify(body.remember)) } catch (error) { /* storage may be blocked */ }
           }
-          location.replace('/')
+          // The session cookie from this poll must actually be accepted before
+          // the app loads; some browsers commit it a tick later, and a first
+          // app load without it boots against a dead session.
+          awaitCookie(0)
           return
         }
         if (body.status === 'denied') {
@@ -960,7 +984,7 @@ function proxyRequest(req, res, target, mirrorOrigin, runtime, lan) {
         // from one the user is still driving.
         const injected = body.toString('utf8').replace(
           '</body>',
-          '<script src="/__mirror/assets/presence.js?v=3" defer></script></body>',
+          '<script src="/__mirror/assets/presence.js?v=4" defer></script></body>',
         )
         body = Buffer.from(injected, 'utf8')
       }
@@ -1441,6 +1465,9 @@ async function startMirror(runtime, origin) {
   runtime.listening = true
   runtime.error = undefined
   runtime.httpsError = httpsError
+  // A LAN client's very first request must not pay for the proxy's DSH cookie
+  // exchange: warm it now so the first page load is served like any other.
+  void upstreamCookieFor(target.origin).catch(() => undefined)
   console.log(`[ui-port-mirror] listening on ${mirrorOrigin}/ (lan=${String(lan)}, tls=${String(servers.length > 1)}) -> ${origin}`)
   return runtime
 }
@@ -1786,5 +1813,6 @@ export function apply(ctx, config) {
   // Settings write that arrives immediately after install.
   void applySettings(runtime, runtime.settings, origin)
 }
+
 
 

@@ -152,12 +152,41 @@
     return trimmed
   }
 
+  var RETRY_DELAYS = [400, 900]
+
+  function retryable(error) {
+    if (error === null || error === undefined) return false
+    var name = String(error.name || '')
+    var message = String(error.message || '')
+    return name === 'NetworkError' || name === 'TypeError' || /network|failed to fetch|abort/i.test(message)
+  }
+
+  function resendable(args) {
+    var init = args[1]
+    if (!init) return true
+    var body = init.body
+    return body === undefined || body === null || typeof body === 'string'
+  }
+
+  function request(attempt, args) {
+    return nativeFetch.apply(window, args).catch(function (error) {
+      var first = args[0]
+      var url = String(typeof first === 'string' ? first : first && first.url ? first.url : '')
+      if (url.indexOf('/api/') !== -1 && attempt < RETRY_DELAYS.length && retryable(error) && resendable(args)) {
+        return new Promise(function (resolve) { setTimeout(resolve, RETRY_DELAYS[attempt]) }).then(function () {
+          return request(attempt + 1, args)
+        })
+      }
+      throw error
+    })
+  }
+
   if (typeof nativeFetch === 'function') {
     window.fetch = function (input, init) {
       var url = typeof input === 'string' ? input : input && input.url ? input.url : ''
-      var promise = nativeFetch.apply(this, arguments)
+      var args = Array.prototype.slice.call(arguments)
+      var promise = request(0, args)
       if (url.indexOf('/api/') !== -1) {
-        var started = Date.now()
         var settled = false
         var timer = setTimeout(function () {
           if (!settled) recordError({ type: 'fetch-hung', message: url + ' did not settle within 10s', source: '', line: 0, stack: '' })
