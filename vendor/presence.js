@@ -257,6 +257,32 @@
   snapshot(9000)
   snapshot(25000)
 
+  // The app defers some refreshes (model catalog, session list) to a
+  // visibility/focus change. A phone that opens the page straight from the
+  // address bar may never see one, which leaves the UI on "refreshing…"
+  // until the user switches away and back. Poke the same events once the
+  // document is ready; handlers cannot tell a synthetic event from a real one.
+  function poke() {
+    try {
+      window.dispatchEvent(new Event('focus'))
+      window.dispatchEvent(new Event('pageshow'))
+      window.dispatchEvent(new Event('resize'))
+      document.dispatchEvent(new Event('visibilitychange'))
+    } catch (error) {
+      // Ignore.
+    }
+  }
+  function pokeIfStuck(stuckAt) {
+    setTimeout(function () {
+      var text = document.body && document.body.innerText ? document.body.innerText : ''
+      if (text.indexOf('刷新') !== -1 || text.indexOf('加载') !== -1) poke()
+    }, stuckAt)
+  }
+  setTimeout(poke, 1500)
+  setTimeout(poke, 4000)
+  pokeIfStuck(10000)
+  pokeIfStuck(16000)
+
   var source
   function connect() {
     source = new EventSource('/__mirror/presence')
