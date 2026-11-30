@@ -140,3 +140,12 @@ node verify-events.mjs      # SSE 推送
 node verify-client.mjs      # 服务端 bundle 含设置页与侧边栏开关
 node verify-switch.mjs      # 开关与端口切换、持久化
 ```
+
+## GitHub 仓库封面
+
+仓库的社交预览图（Settings → Social preview）**不会读取仓库里的文件**，需要手动上传一次：1280×640、≤1 MB 的 PNG/JPEG。
+
+- **英文版（推荐，GitHub 受众更广）**：`social-preview-en.png`，源文件 `social-preview-en.svg`
+- **中文版**：`social-preview.png`，源文件 `social-preview.svg`
+
+上传步骤：仓库页 → **Settings** → **Social preview** → **Edit** → 选择上面的 PNG → 保存。GitHub 会缓存这张图，替换后可能数小时才刷新。README 顶部展示的是 `cover.svg`（1280×420，插件详情页也会用它）。
