@@ -845,8 +845,12 @@ function proxyRequest(req, res, target, mirrorOrigin, runtime, lan) {
     if (key.startsWith(':') || value === undefined || HOP_BY_HOP.has(key) || key === 'x-uipm-remote') continue
     headers[key] = value
   }
-  // Force an identity body so the index can be rewritten; assets are cheap here.
-  headers['accept-encoding'] = 'identity'
+  // Only bodies the proxy rewrites (documents and API JSON it inspects) need to
+  // be identity; everything else keeps the browser's encoding so the large
+  // bundles arrive compressed.
+  const destination = String(req.headers['sec-fetch-dest'] ?? '')
+  const wantsIdentity = destination === 'document' || (req.url ?? '/') === '/' || (req.url ?? '').startsWith('/api')
+  headers['accept-encoding'] = wantsIdentity ? 'identity' : String(req.headers['accept-encoding'] ?? 'identity')
   headers['x-uipm-remote'] = lanPeer ? 'lan' : 'local'
   if (rewritten) {
     headers.host = target.host
