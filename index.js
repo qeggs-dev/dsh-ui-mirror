@@ -1076,9 +1076,12 @@ function liveOrigin() {
 function upstreamCookieFor(origin) {
   if (upstreamCookiePromise !== undefined && upstreamCookieOrigin === origin) return upstreamCookiePromise
   upstreamCookieOrigin = origin
-  upstreamCookiePromise = (async () => {
+  const attempt = (async () => {
     const connection = resolved()
-    if (typeof connection?.authenticatedUrl !== 'function') return undefined
+    if (typeof connection?.authenticatedUrl !== 'function') {
+      lastMint = { at: Date.now(), status: 0, error: 'connection service unavailable' }
+      return undefined
+    }
     const target = new URL(origin)
     let path = '/'
     try {
@@ -1087,7 +1090,7 @@ function upstreamCookieFor(origin) {
     } catch {
       path = '/'
     }
-    const cookie = await new Promise((resolve) => {
+    return await new Promise((resolve) => {
       const request = http.request({
         host: target.hostname,
         port: target.port === '' ? 80 : Number(target.port),
@@ -1107,12 +1110,17 @@ function upstreamCookieFor(origin) {
       })
       request.end()
     })
+  })()
+  // Any failed attempt must clear the cache so the next request retries: an
+  // early "connection unavailable" answer would otherwise be cached forever
+  // and every LAN request would keep answering 502.
+  upstreamCookiePromise = attempt.then((cookie) => {
     if (cookie === undefined) {
       upstreamCookiePromise = undefined
       upstreamCookieOrigin = undefined
     }
     return cookie
-  })()
+  })
   return upstreamCookiePromise
 }
 
