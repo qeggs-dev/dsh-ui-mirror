@@ -141,3 +141,4 @@ console.log(`after revoke: ${after.status} shell=${(await after.text()).includes
 
 const loopback = await fetch('http://127.0.0.1:8081/', { redirect: 'manual' })
 console.log(`loopback: ${loopback.status} (303 token exchange expected)`)
+

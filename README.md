@@ -63,6 +63,10 @@ presence 的 SSE 与上报 POST 都**不会**刷新 `lastSeen`，所以只挂着
 
 开关口径：**关闭端口镜像、重新打开、改端口或改监听 IP 都会作废所有会话与未用票据**（旧 cookie 回到扫码页，旧二维码失效）。
 
+### 局域网排障（traffic 日志）
+
+代理会在内存里保留最近 80 条局域网 API 请求与 WebSocket 升级（方法、路径、上游状态、浏览器 `Origin` / `Sec-Fetch-Site`），本机 `GET /ui-port-mirror/traffic` 可读；重启插件即清空。
+
 ### 凭据与传输边界
 - 局域网浏览器只持有本插件的 `uipm_session`（HttpOnly / SameSite=Lax / Secure / 2 小时）；**DSH 自己的 `dsh-auth-*` Cookie 只存在于代理进程内**，由代理在首次局域网请求时用 launch token 换得并代为附加。
 - 票据只在二维码/复制链接里出现，服务端只存它的 SHA-256；重放、过期、错票据都会被拒，失败有 700 ms 延迟与按 IP 限速。

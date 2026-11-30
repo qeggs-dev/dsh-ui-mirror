@@ -53,6 +53,20 @@ const TOKEN_PATH = '/ui-port-mirror/token'
 const CONFIG_PATH = '/ui-port-mirror/config'
 const EVENTS_PATH = '/ui-port-mirror/events'
 
+/** Ring buffer of recent LAN API proxying, for diagnosing browser-only failures. */
+const trafficLog = []
+/** How many traffic entries are kept. */
+const TRAFFIC_LIMIT = 80
+
+/**
+ * Record one proxied API request (LAN only).
+ * @param {object} entry - method, path, status and the browser's fetch metadata.
+ */
+function noteTraffic(entry) {
+  trafficLog.push(entry)
+  if (trafficLog.length > TRAFFIC_LIMIT) trafficLog.shift()
+}
+
 /** Open Server-Sent-Event responses that receive every state change. */
 const subscribers = new Set()
 
@@ -732,6 +746,9 @@ function proxyRequest(req, res, target, mirrorOrigin, runtime, lan) {
   if (rewritten) {
     headers.host = target.host
     if (headers.origin !== undefined) headers.origin = target.origin
+    // Fetch metadata describes the browser's own origin; after the authority
+    // rewrite it would look cross-site to the listener and be rejected.
+    headers['sec-fetch-site'] = 'same-origin'
     // A LAN browser carries only the gate cookie. The DSH cookie belongs to the
     // proxy and never leaves it.
     delete headers.cookie
@@ -750,6 +767,16 @@ function proxyRequest(req, res, target, mirrorOrigin, runtime, lan) {
   upstream.on('response', (upstreamRes) => {
     responded = true
     const status = upstreamRes.statusCode ?? 502
+    if (rewritten && (req.url ?? '').startsWith('/api')) {
+      noteTraffic({
+        at: Date.now(),
+        method: String(req.method ?? 'GET'),
+        path: req.url ?? '/',
+        status,
+        origin: typeof req.headers.origin === 'string' ? req.headers.origin : null,
+        secFetchSite: typeof req.headers['sec-fetch-site'] === 'string' ? req.headers['sec-fetch-site'] : null,
+      })
+    }
     const accept = String(req.headers.accept ?? '')
     const method = String(req.method ?? 'GET')
     // A browser navigation asks for text/html; curl and fetch send `*/*`. A 401
@@ -1097,14 +1124,17 @@ async function serveUpgrade(req, socket, head, target, secure) {
     return
   }
   if (gate.sessionFrom(req) === undefined) {
+    noteTraffic({ at: Date.now(), method: 'UPGRADE', path: req.url ?? '/', status: 401, origin: null, secFetchSite: null })
     socket.end('HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\nConnection: close\r\n\r\n')
     return
   }
   const upstreamCookie = await upstreamCookieFor(target.origin)
   if (upstreamCookie === undefined) {
+    noteTraffic({ at: Date.now(), method: 'UPGRADE', path: req.url ?? '/', status: 502, origin: null, secFetchSite: null })
     socket.end('HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n')
     return
   }
+  noteTraffic({ at: Date.now(), method: 'UPGRADE', path: req.url ?? '/', status: 101, origin: typeof req.headers.origin === 'string' ? req.headers.origin : null, secFetchSite: typeof req.headers['sec-fetch-site'] === 'string' ? req.headers['sec-fetch-site'] : null })
   proxyUpgrade(req, socket, head, target, { upstreamCookie })
 }
 
@@ -1260,6 +1290,9 @@ async function startMirror(runtime, origin) {
         keyFile: runtime.settings.tlsKeyFile,
       })
       runtime.tlsSource = material.source
+      // Generated certificates are self-signed: browsers treat the page as a
+      // certificate-error origin and drop Secure cookies, so never mark them.
+      gate.secureCookies = material.source === 'files'
       const secure = makeListener(material, sockets, target, mirrorOrigin, runtime)
       const secureFailure = await listen(secure, host, httpsPort)
       if (secureFailure !== undefined) {
@@ -1373,6 +1406,15 @@ export function apply(ctx, config) {
     }
     return true
   }
+
+  route('/ui-port-mirror/traffic', (req, res) => {
+    if (req.method !== 'GET') {
+      res.writeHead(405).end()
+      return
+    }
+    if (!settingsOnly(req, res)) return
+    json(res, 200, { traffic: trafficLog.slice(-60) })
+  })
 
   route('/ui-port-mirror/ticket', (req, res) => {
     if (req.method !== 'GET' && req.method !== 'POST') {

@@ -122,6 +122,8 @@ export class LanGate {
   constructor(devices = []) {
     /** Signing key for this gate's own cookie. */
     this.secret = randomBytes(32)
+    /** Whether session cookies may carry `Secure` (true only for supplied certs). */
+    this.secureCookies = false
     /** The single redeemable ticket. */
     this.ticket = new Ticket()
     /** session id → Session. */
@@ -161,7 +163,12 @@ export class LanGate {
     const signature = createHmac('sha256', this.secret).update(`${session.id}.${expiresAt}`).digest('base64url')
     const maxAge = Math.floor((session.expiresAt - Date.now()) / 1000)
     const attributes = `${SESSION_COOKIE}=${session.id}.${expiresAt}.${signature}; Max-Age=${String(maxAge)}; Path=/; HttpOnly; SameSite=Lax`
-    return secure ? `${attributes}; Secure` : attributes
+    // A self-signed listener makes the page a certificate-error origin, and
+    // Chrome/Edge refuse Secure cookies there — the session would silently
+    // never stick. Only mark Secure when the operator supplied a certificate
+    // that browsers may actually trust.
+    if (secure !== true || this.secureCookies !== true) return attributes
+    return `${attributes}; Secure`
   }
 
   /**
