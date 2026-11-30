@@ -143,6 +143,65 @@
   })
   window.addEventListener('pagehide', flushErrors)
 
+  // Watch the app's own API traffic: a rejected RPC or a hung request is
+  // invisible from the Host otherwise.
+  var nativeFetch = window.fetch
+
+  function describeBody(text) {
+    var trimmed = String(text || '').slice(0, 300)
+    return trimmed
+  }
+
+  if (typeof nativeFetch === 'function') {
+    window.fetch = function (input, init) {
+      var url = typeof input === 'string' ? input : input && input.url ? input.url : ''
+      var promise = nativeFetch.apply(this, arguments)
+      if (url.indexOf('/api/') !== -1) {
+        var started = Date.now()
+        var settled = false
+        var timer = setTimeout(function () {
+          if (!settled) recordError({ type: 'fetch-hung', message: url + ' did not settle within 10s', source: '', line: 0, stack: '' })
+        }, 10000)
+        promise.then(function (response) {
+          settled = true
+          clearTimeout(timer)
+          response.clone().text().then(function (text) {
+            if (response.status >= 400) {
+              recordError({ type: 'fetch', message: url + ' -> ' + response.status + ' ' + describeBody(text), source: '', line: 0, stack: '' })
+              return
+            }
+            try {
+              var parsed = JSON.parse(text)
+              if (parsed && parsed.result && parsed.result.ok === false) {
+                recordError({ type: 'rpc', message: url + ' -> ok:false ' + describeBody(JSON.stringify(parsed.result.error)), source: '', line: 0, stack: '' })
+              }
+            } catch (error) {
+              // Not JSON: nothing to judge.
+            }
+          }).catch(function () {})
+        }).catch(function (error) {
+          settled = true
+          clearTimeout(timer)
+          recordError({ type: 'fetch-error', message: url + ' -> ' + String(error && error.message ? error.message : error), source: '', line: 0, stack: '' })
+        })
+      }
+      return promise
+    }
+  }
+
+  // Snapshot the WebSocket handshake results the app produced.
+  setTimeout(function () {
+    try {
+      var entries = performance.getEntriesByType('resource')
+      var sockets = entries.filter(function (entry) { return entry.name.indexOf('/api/remote.mux') !== -1 })
+      if (sockets.length > 0) {
+        recordError({ type: 'ws', message: 'entries=' + sockets.length + ' last=' + (sockets[sockets.length - 1].responseStatus || 'n/a'), source: '', line: 0, stack: '' })
+      }
+    } catch (error) {
+      // Ignore.
+    }
+  }, 6000)
+
   var source
   function connect() {
     source = new EventSource('/__mirror/presence')

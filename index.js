@@ -955,7 +955,7 @@ function proxyRequest(req, res, target, mirrorOrigin, runtime, lan) {
         // from one the user is still driving.
         const injected = body.toString('utf8').replace(
           '</body>',
-          '<script src="/__mirror/assets/presence.js" defer></script></body>',
+          '<script src="/__mirror/assets/presence.js?v=2" defer></script></body>',
         )
         body = Buffer.from(injected, 'utf8')
       }
