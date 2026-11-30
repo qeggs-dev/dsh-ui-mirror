@@ -2,7 +2,7 @@
   "name": "@local/dsh-ui-port-mirror",
   "version": "0.2.0",
   "private": true,
-  "description": "Mirror the DeepSeek Harness Web UI on a configurable local port.",
+  "description": "Mirror the DeepSeek Harness Web UI on another local port — LAN access with QR pairing, desktop approval and remembered devices.",
   "type": "module",
   "exports": {
     ".": "./index.js",
