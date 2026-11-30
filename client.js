@@ -576,6 +576,7 @@ window.__ModuleLoader__.load({
         }
       }
 
+      if (typeof window !== 'undefined' && window.__UIPM_LAN === true) return null
       if (claims.length === 0) return null
       return h('div', { style: styles.requestCard },
         h('div', { style: styles.requestTitle }, t('requestTitle')),

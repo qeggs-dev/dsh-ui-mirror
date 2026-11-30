@@ -12,6 +12,9 @@
 ;(function () {
   'use strict'
 
+  // LAN page marker: the settings UI must not poll desktop-only routes here.
+  window.__UIPM_LAN = true
+
   var REASONS = {
     idle: '长时间没有操作，会话已关闭。',
     revoked: '主界面让所有设备失效。',

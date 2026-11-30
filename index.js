@@ -986,8 +986,8 @@ function proxyRequest(req, res, target, mirrorOrigin, runtime, lan) {
         // which only works if it runs first.
         const marker = body.toString('utf8').indexOf('<head>')
         const injected = marker === -1
-          ? `<script src="/__mirror/assets/presence.js?v=9"></script>${body.toString('utf8')}`
-          : body.toString('utf8').replace('<head>', `<head><script src="/__mirror/assets/presence.js?v=9"></script>`)
+          ? `<script src="/__mirror/assets/presence.js?v=10"></script>${body.toString('utf8')}`
+          : body.toString('utf8').replace('<head>', `<head><script src="/__mirror/assets/presence.js?v=10"></script>`)
         body = Buffer.from(injected, 'utf8')
       }
       const rewrittenHeaders = { ...headersOut }
@@ -1316,6 +1316,7 @@ function proxyUpgrade(req, socket, head, target, lan) {
   })
 
   upstream.on('upgrade', (upstreamRes, upstreamSocket, upstreamHead) => {
+    const opened = Date.now()
     const lines = [`HTTP/1.1 101 ${upstreamRes.statusMessage ?? 'Switching Protocols'}`]
     for (let index = 0; index < upstreamRes.rawHeaders.length; index += 2) {
       lines.push(`${upstreamRes.rawHeaders[index]}: ${upstreamRes.rawHeaders[index + 1]}`)
@@ -1325,14 +1326,31 @@ function proxyUpgrade(req, socket, head, target, lan) {
     if (upstreamHead.length > 0) socket.write(upstreamHead)
     upstreamSocket.pipe(socket)
     socket.pipe(upstreamSocket)
+    const close = (side, hadError) => {
+      noteTraffic({
+        at: Date.now(),
+        method: 'WS-CLOSE',
+        path: req.url ?? '/',
+        status: 101,
+        side,
+        hadError: hadError === true,
+        ms: Date.now() - opened,
+      })
+    }
     const destroy = () => {
       upstreamSocket.destroy()
       socket.destroy()
     }
-    upstreamSocket.on('error', destroy)
-    socket.on('error', destroy)
-    upstreamSocket.on('close', destroy)
-    socket.on('close', destroy)
+    upstreamSocket.on('error', (error) => {
+      noteTraffic({ at: Date.now(), method: 'WS-ERR', path: req.url ?? '/', status: 0, side: 'upstream', message: String(error?.message ?? error), ms: Date.now() - opened })
+      destroy()
+    })
+    socket.on('error', (error) => {
+      noteTraffic({ at: Date.now(), method: 'WS-ERR', path: req.url ?? '/', status: 0, side: 'client', message: String(error?.message ?? error), ms: Date.now() - opened })
+      destroy()
+    })
+    upstreamSocket.on('close', (hadError) => { close('upstream', hadError); destroy() })
+    socket.on('close', (hadError) => { close('client', hadError); destroy() })
   })
 
   upstream.on('response', (upstreamRes) => {
@@ -1815,6 +1833,7 @@ export function apply(ctx, config) {
   // Settings write that arrives immediately after install.
   void applySettings(runtime, runtime.settings, origin)
 }
+
 
 
 
