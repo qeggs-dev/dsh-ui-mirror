@@ -3,4 +3,6 @@ dist/
 .tmp/
 *.log
 *.har
+probe-*.mjs
+make-assets2.mjs
 
