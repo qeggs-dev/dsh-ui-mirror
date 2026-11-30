@@ -33,3 +33,7 @@ Serve a second copy of the DeepSeek Harness Web UI on **another local port** —
 ## Requirements
 
 DeepSeek Harness Web UI (verified on **DSH 0.2.2-rc.5**). No third-party dependencies and no other plugins.
+
+## License
+
+MIT © 2026 Qeggs — see [LICENSE](./LICENSE).

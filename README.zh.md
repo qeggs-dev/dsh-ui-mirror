@@ -33,3 +33,7 @@ English docs: [README.md](./README.md) · [docs](./docs/README.md)
 ## 要求
 
 DeepSeek Harness Web 界面（在 **DSH 0.2.2-rc.5** 上验证）。无第三方依赖，也不依赖其它插件。
+
+## 许可证
+
+MIT © 2026 Qeggs，见 [LICENSE](./LICENSE)。
