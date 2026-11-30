@@ -33,7 +33,7 @@ export const name = 'ui-port-mirror'
 export const inject = ['webServer']
 
 /** Bundle-row defaults; a state file overrides them. */
-const DEFAULTS = { enabled: true, port: 8081, httpsPort: 8443, host: '127.0.0.1', idleMinutes: 15 }
+const DEFAULTS = { enabled: true, port: 8081, httpsPort: 8443, host: '127.0.0.1', idleMinutes: 15, maxWsTunnels: 8 }
 /** Headers that describe one hop and must not be forwarded. */
 const HOP_BY_HOP = new Set([
   'connection',
@@ -184,8 +184,14 @@ function normalize(value) {
   if (rawIdle !== undefined && idleMinutes !== rawIdle) problems.push(`idleMinutes must be an integer from 1 to 1440; using ${DEFAULTS.idleMinutes}`)
   const tlsCertFile = typeof preferred.tlsCertFile === 'string' ? preferred.tlsCertFile.trim() : ''
   const tlsKeyFile = typeof preferred.tlsKeyFile === 'string' ? preferred.tlsKeyFile.trim() : ''
-  return { settings: { enabled, host, port, httpsPort, idleMinutes, tlsCertFile, tlsKeyFile }, problems }
+  const rawTunnels = preferred.maxWsTunnels
+  const maxWsTunnels = Number.isInteger(rawTunnels) && rawTunnels >= 1 && rawTunnels <= 64 ? rawTunnels : DEFAULTS.maxWsTunnels
+  if (rawTunnels !== undefined && maxWsTunnels !== rawTunnels) problems.push(`maxWsTunnels must be an integer from 1 to 64; using ${DEFAULTS.maxWsTunnels}`)
+  return { settings: { enabled, host, port, httpsPort, idleMinutes, maxWsTunnels, tlsCertFile, tlsKeyFile }, problems }
 }
+
+/** LAN WebSocket tunnels currently proxied. */
+let activeTunnels = 0
 
 /** Current mirror listener and the sockets it owns. */
 let mirror
@@ -633,6 +639,7 @@ function describe(runtime, options = {}) {
     port,
     httpsPort,
     idleMinutes: runtime.settings.idleMinutes,
+    ws: { active: activeTunnels, max: runtime.settings.maxWsTunnels },
     host,
     listening: runtime.listening,
     tls: mirror?.https === true,
@@ -1304,7 +1311,7 @@ async function serveRequest(req, res, target, mirrorOrigin, runtime, secure) {
  * @param {Buffer} head - bytes read past the headers.
  * @param {URL} target - real listener origin.
  */
-async function serveUpgrade(req, socket, head, target, secure) {
+async function serveUpgrade(req, socket, head, target, secure, runtime) {
   const live = liveOrigin()
   if (live !== undefined) target = new URL(live)
   const lanPeer = !isLoopbackAddress(req.socket.remoteAddress)
@@ -1328,7 +1335,15 @@ async function serveUpgrade(req, socket, head, target, secure) {
     socket.end('HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n')
     return
   }
+  const maximum = runtime?.settings?.maxWsTunnels ?? DEFAULTS.maxWsTunnels
+  if (activeTunnels >= maximum) {
+    noteTraffic({ at: Date.now(), method: 'UPGRADE', path: req.url ?? '/', status: 503, origin: null, secFetchSite: null })
+    socket.end('HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n')
+    return
+  }
   noteTraffic({ at: Date.now(), method: 'UPGRADE', path: req.url ?? '/', status: 101, origin: typeof req.headers.origin === 'string' ? req.headers.origin : null, secFetchSite: typeof req.headers['sec-fetch-site'] === 'string' ? req.headers['sec-fetch-site'] : null })
+  activeTunnels += 1
+  socket.once('close', () => { activeTunnels = Math.max(0, activeTunnels - 1) })
   proxyUpgrade(req, socket, head, target, { upstreamCookie })
 }
 
@@ -1431,6 +1446,7 @@ async function stopMirror(reason) {
   if (current === undefined) return
   for (const socket of current.sockets) socket.destroy()
   current.sockets.clear()
+  activeTunnels = 0
   await Promise.all(current.servers.map((server) => new Promise((resolve) => {
     server.close(() => resolve())
     server.closeAllConnections?.()
@@ -1470,7 +1486,7 @@ function makeListener(tls, sockets, target, mirrorOrigin, runtime) {
     socket.on('close', () => sockets.delete(socket))
   })
   server.on('upgrade', (req, socket, head) => {
-    void serveUpgrade(req, socket, head, target, secure).catch((error) => {
+    void serveUpgrade(req, socket, head, target, secure, runtime).catch((error) => {
       console.warn('[ui-port-mirror] upgrade failed:', error instanceof Error ? error.message : String(error))
       socket.destroy()
     })

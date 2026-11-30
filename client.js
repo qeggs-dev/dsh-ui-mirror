@@ -27,6 +27,9 @@ window.__ModuleLoader__.load({
       portLabel: 'Port', applyBtn: 'Apply', saving: 'Saving…',
       hostLabel: 'Listen IP',
       httpsPortLabel: 'HTTPS port',
+      wsTunnelsLabel: 'Max WS tunnels',
+      wsTunnelsHint: 'Concurrent LAN WebSocket tunnels',
+      tunnelsInvalid: 'Enter a whole number from 1 to 64',
       portsHint: 'HTTP port serves this machine only; LAN devices are redirected to the HTTPS port (self-signed certificate — accept the warning once).',
       copyLink: 'Copy link',
       linkCopied: 'Link copied',
@@ -67,6 +70,9 @@ window.__ModuleLoader__.load({
       portLabel: '端口', applyBtn: '应用', saving: '保存中…',
       hostLabel: '监听 IP',
       httpsPortLabel: 'HTTPS 端口',
+      wsTunnelsLabel: '最大 WS 隧道数',
+      wsTunnelsHint: '局域网 WebSocket 并发隧道',
+      tunnelsInvalid: '请输入 1 到 64 之间的整数',
       portsHint: 'HTTP 端口只服务本机；局域网设备会被自动跳到 HTTPS 端口（自签名证书，首次需点“继续访问”）。',
       copyLink: '复制链接',
       linkCopied: '链接已复制',
@@ -725,6 +731,20 @@ window.__ModuleLoader__.load({
         if (stateHttps !== null) setHttpsDraft(String(stateHttps))
       }, [stateHttps])
 
+      const stateTunnels = typeof state?.ws?.max === 'number' ? state.ws.max : null
+      const [tunnelDraft, setTunnelDraft] = useState('')
+      useEffect(() => {
+        if (stateTunnels !== null) setTunnelDraft(String(stateTunnels))
+      }, [stateTunnels])
+      const commitTunnels = () => {
+        const value = Number(tunnelDraft)
+        if (!Number.isInteger(value) || value < 1 || value > 64) {
+          setSaveError(t('tunnelsInvalid'))
+          return
+        }
+        void apply({ maxWsTunnels: value })
+      }
+
       // The token is fetched lazily: reading the page never asks for write
       // credentials. A rejected token is dropped so the next attempt refreshes it.
       const apply = async (patch) => {
@@ -977,6 +997,25 @@ window.__ModuleLoader__.load({
                 type: 'button', onClick: commitHttps, disabled: busy,
                 style: { ...styles.quiet, padding: '4px 10px', opacity: busy ? 0.55 : 1 },
               }, t('applyBtn'))),
+            h('div', { style: styles.controlRow },
+              h('span', { style: styles.portLabel }, t('wsTunnelsLabel')),
+              h('input', {
+                type: 'text', inputMode: 'numeric', value: tunnelDraft, disabled: busy,
+                placeholder: '8', 'aria-label': t('wsTunnelsLabel'),
+                onChange: (event) => setTunnelDraft(event.target.value.replace(/[^0-9]/g, '').slice(0, 2)),
+                onKeyDown: (event) => {
+                  if (event.key === 'Enter') {
+                    event.preventDefault()
+                    commitTunnels()
+                  }
+                },
+                style: { ...styles.input, width: '60px', opacity: busy ? 0.6 : 1 },
+              }),
+              h('button', {
+                type: 'button', onClick: commitTunnels, disabled: busy,
+                style: { ...styles.quiet, padding: '4px 10px', opacity: busy ? 0.55 : 1 },
+              }, t('applyBtn')),
+              h('span', { style: styles.hint }, t('wsTunnelsHint') + ' · ' + String(state?.ws?.active ?? 0) + ' / ' + String(state?.ws?.max ?? 8))),
             h('div', { style: styles.hint }, t('portsHint')))
         : null
 
