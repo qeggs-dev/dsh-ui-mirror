@@ -68,6 +68,7 @@
     card.appendChild(veilDetail)
     card.appendChild(button)
     veil.appendChild(card)
+    if (document.body === null) return veil
     document.body.appendChild(veil)
     return veil
   }
