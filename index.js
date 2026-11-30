@@ -636,6 +636,8 @@ function describe(runtime, options = {}) {
     listening: runtime.listening,
     tls: mirror?.https === true,
     tlsSource: runtime.tlsSource,
+    mint: lastMint,
+    connectionReady: typeof resolved()?.authenticatedUrl === 'function',
     tlsCertFile: runtime.settings.tlsCertFile,
     tlsKeyFile: runtime.settings.tlsKeyFile,
     url: runtime.listening ? `http://${urlHost(host)}:${String(port)}/` : undefined,
@@ -1032,14 +1034,34 @@ const REMEMBER_PATH = '/__mirror/remember'
 const ASSET_PREFIX = '/__mirror/assets/'
 /** One upstream DSH cookie, minted once with the process launch token. */
 let upstreamCookiePromise
+/** Origin the cached cookie promise was minted for. */
+let upstreamCookieOrigin
+/** Last upstream-cookie exchange result, for diagnosing LAN 502s. */
+let lastMint = null
 
 /**
  * Obtain (once) the DSH browser cookie the proxy uses on behalf of LAN clients.
  * @param {string} origin - real listener origin.
  * @returns the `dsh-auth-…=…` cookie pair, or undefined when unavailable.
  */
+/**
+ * The origin the Host is serving right now, when the service is reachable.
+ * The captured origin can go stale if the Web server rebinds after plugin load.
+ * @returns the live origin, or undefined when the service is unavailable.
+ */
+function liveOrigin() {
+  try {
+    const webServer = hostContext?.get?.('webServer')
+    const origin = webServer?.getOrigin?.()
+    return typeof origin === 'string' && origin !== '' ? origin : undefined
+  } catch {
+    return undefined
+  }
+}
+
 function upstreamCookieFor(origin) {
-  if (upstreamCookiePromise !== undefined) return upstreamCookiePromise
+  if (upstreamCookiePromise !== undefined && upstreamCookieOrigin === origin) return upstreamCookiePromise
+  upstreamCookieOrigin = origin
   upstreamCookiePromise = (async () => {
     const connection = resolved()
     if (typeof connection?.authenticatedUrl !== 'function') return undefined
@@ -1061,13 +1083,20 @@ function upstreamCookieFor(origin) {
       }, (response) => {
         const lines = response.headers['set-cookie'] ?? []
         const pair = lines.map((line) => line.split(';')[0]).find((line) => line.startsWith('dsh-auth-'))
+        lastMint = { at: Date.now(), status: response.statusCode ?? 0, cookie: pair !== undefined }
         response.resume()
         resolve(pair)
       })
-      request.on('error', () => resolve(undefined))
+      request.on('error', (error) => {
+        lastMint = { at: Date.now(), status: 0, error: error instanceof Error ? error.message : String(error) }
+        resolve(undefined)
+      })
       request.end()
     })
-    if (cookie === undefined) upstreamCookiePromise = undefined
+    if (cookie === undefined) {
+      upstreamCookiePromise = undefined
+      upstreamCookieOrigin = undefined
+    }
     return cookie
   })()
   return upstreamCookiePromise
@@ -1184,6 +1213,8 @@ async function handleRemember(req, res, secure) {
  * @param {object} runtime - plugin runtime state.
  */
 async function serveRequest(req, res, target, mirrorOrigin, runtime, secure) {
+  const live = liveOrigin()
+  if (live !== undefined) target = new URL(live)
   const lanPeer = !isLoopbackAddress(req.socket.remoteAddress)
   if (!lanPeer) {
     proxyRequest(req, res, target, mirrorOrigin, runtime, undefined)
@@ -1267,6 +1298,8 @@ async function serveRequest(req, res, target, mirrorOrigin, runtime, secure) {
  * @param {URL} target - real listener origin.
  */
 async function serveUpgrade(req, socket, head, target, secure) {
+  const live = liveOrigin()
+  if (live !== undefined) target = new URL(live)
   const lanPeer = !isLoopbackAddress(req.socket.remoteAddress)
   if (!lanPeer) {
     proxyUpgrade(req, socket, head, target, undefined)
