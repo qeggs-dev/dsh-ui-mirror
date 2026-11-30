@@ -32,6 +32,8 @@ const needles = [
   'requestTitle',
   'shell.overlay',
   'ui-port-mirror-request',
+  'settings.section.icon',
+  'MirrorIcon',
 ]
 for (const needle of needles) {
   console.log(`  ${needle}: ${text.includes(needle)}`)

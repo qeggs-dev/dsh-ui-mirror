@@ -521,6 +521,25 @@ window.__ModuleLoader__.load({
       )
     }
 
+    /** Settings nav glyph: a screen with a scanning target, unlike the shared gear. */
+    function MirrorIcon({ size }) {
+      const edge = typeof size === 'number' && size > 0 ? size : 16
+      return h('svg', {
+        width: edge, height: edge, viewBox: '0 0 24 24', fill: 'none',
+        stroke: 'currentColor', strokeWidth: 1.7, strokeLinecap: 'round', strokeLinejoin: 'round',
+        'aria-hidden': 'true',
+      },
+        h('rect', { x: 2.5, y: 4, width: 19, height: 12.5, rx: 2 }),
+        h('path', { d: 'M8 20h8' }),
+        h('path', { d: 'M12 16.5V20' }),
+        h('rect', { x: 6.5, y: 7.2, width: 3.4, height: 3.4, rx: 0.6 }),
+        h('rect', { x: 14.1, y: 7.2, width: 3.4, height: 3.4, rx: 0.6 }),
+        h('path', { d: 'M6.5 13.9h3.4' }),
+        h('path', { d: 'M14.1 13.9h3.4' }),
+        h('path', { d: 'M11.9 7.2v3.4' }),
+      )
+    }
+
     /**
      * Frame-wide popup for a device that scanned a QR and is waiting for the
      * desktop to allow it. Polls the Host directly so it works without the
@@ -1178,6 +1197,14 @@ window.__ModuleLoader__.load({
           ctx.slots.register(
             { name: 'settings.section', id: 'ui-port-mirror', order: 17, label: () => t('sectionLabel') },
             Page,
+          ),
+        )
+        // A distinct nav glyph: the default settings icon is shared by every
+        // section without its own, and this one reads as "screen + pairing".
+        ctx.slots.inject('settings.section.icon', () =>
+          ctx.slots.register(
+            { name: 'settings.section.icon', id: 'ui-port-mirror', order: 17, label: () => t('sectionLabel') },
+            MirrorIcon,
           ),
         )
       },
