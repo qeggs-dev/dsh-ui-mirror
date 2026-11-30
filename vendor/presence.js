@@ -236,6 +236,27 @@
     }
   }, 6000)
 
+  // Two visible-text snapshots: what the page actually shows 9s and 25s after
+  // load, which is the only way to see a phone's rendering from the Host.
+  function snapshot(delay) {
+    setTimeout(function () {
+      try {
+        var text = document.body && document.body.innerText ? document.body.innerText : ''
+        recordError({
+          type: 'snapshot',
+          message: String(text).replace(/\s+/g, ' ').slice(0, 1200),
+          source: location.pathname + ' | ' + document.title,
+          line: 0,
+          stack: '',
+        })
+      } catch (error) {
+        // Ignore.
+      }
+    }, delay)
+  }
+  snapshot(9000)
+  snapshot(25000)
+
   var source
   function connect() {
     source = new EventSource('/__mirror/presence')
