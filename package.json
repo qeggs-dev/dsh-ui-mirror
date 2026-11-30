@@ -20,6 +20,8 @@
     "locale/*.json",
     "icon.svg",
     "cover.svg",
+    "docs/*.md",
+    "docs/zh/*.md",
     "vendor/qrcode.cjs",
     "vendor/sha256.js",
     "vendor/jsqr.js",
