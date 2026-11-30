@@ -986,8 +986,8 @@ function proxyRequest(req, res, target, mirrorOrigin, runtime, lan) {
         // which only works if it runs first.
         const marker = body.toString('utf8').indexOf('<head>')
         const injected = marker === -1
-          ? `<script src="/__mirror/assets/presence.js?v=8"></script>${body.toString('utf8')}`
-          : body.toString('utf8').replace('<head>', `<head><script src="/__mirror/assets/presence.js?v=8"></script>`)
+          ? `<script src="/__mirror/assets/presence.js?v=9"></script>${body.toString('utf8')}`
+          : body.toString('utf8').replace('<head>', `<head><script src="/__mirror/assets/presence.js?v=9"></script>`)
         body = Buffer.from(injected, 'utf8')
       }
       const rewrittenHeaders = { ...headersOut }
@@ -1815,6 +1815,7 @@ export function apply(ctx, config) {
   // Settings write that arrives immediately after install.
   void applySettings(runtime, runtime.settings, origin)
 }
+
 
 
 

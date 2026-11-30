@@ -308,22 +308,8 @@
     window.WebSocket = WrappedWebSocket
   }
 
-  setTimeout(function () {
-    try {
-      var text = document.body && document.body.innerText ? document.body.innerText : ''
-      if (text.indexOf('正在刷新') === -1) return
-      var key = 'uipm.ws-bounced'
-      if (sessionStorage.getItem(key) === '1') return
-      sessionStorage.setItem(key, '1')
-      var socket = muxSockets.filter(function (item) { return item.readyState === 1 })[0]
-      if (!socket) return
-      recordError({ type: 'ws-bounce', message: 'closing the first mux socket so it reconnects', source: location.href, line: 0, stack: '' })
-      flushErrors()
-      socket.close()
-    } catch (error) {
-      // Ignore.
-    }
-  }, 3500)
+  // (The socket bounce experiment was removed: closing the first mux socket
+  // did not restore the catalogs and could leave a page without a connection.)
 
   var source
   function connect() {
