@@ -264,6 +264,40 @@ function isLoopbackAddress(value) {
 }
 
 /** Security page shown to a LAN visitor who reached the mirror without a session. */
+/** A tiny in-page diagnostic that exercises the RPC transport from the browser. */
+function diagPage() {
+  return `<!doctype html>
+<html lang="zh"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>镜像诊断</title>
+<style>body{font:14px/1.5 ui-monospace,Consolas,monospace;background:#0b0d10;color:#e6e6e6;padding:16px}pre{white-space:pre-wrap;word-break:break-word}button{margin-top:12px;padding:8px 14px;font-size:16px}</style>
+</head><body>
+<pre id="out">运行中…</pre>
+<button onclick="location.reload()">重跑</button>
+<script>
+const out = document.getElementById('out')
+const lines = []
+function log(line) { lines.push(line); out.textContent = lines.join('\\n') }
+async function call(endpoint, args) {
+  const body = JSON.stringify({ type: 'client-request', rpcId: 'diag-' + Math.random().toString(16).slice(2), method: endpoint, payload: { args: args ?? {} } })
+  try {
+    const response = await fetch('/api/' + endpoint, { method: 'POST', headers: { 'content-type': 'application/json' }, body })
+    const text = await response.text()
+    log(endpoint + ' -> ' + response.status + ' ' + text.slice(0, 220))
+  } catch (error) { log(endpoint + ' -> ERROR ' + error.message) }
+}
+log('origin=' + location.origin)
+log('ua=' + navigator.userAgent)
+call('settings/describe')
+call('session/modelCatalog')
+call('agentPresets/list')
+const socket = new WebSocket('wss://' + location.host + '/api/remote.mux')
+socket.onopen = function () { log('ws open'); socket.close() }
+socket.onerror = function () { log('ws error') }
+socket.onclose = function (event) { log('ws close ' + event.code) }
+</script>
+</body></html>`
+}
+
 function shellPage() {
   return `<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8">
@@ -820,6 +854,36 @@ function proxyRequest(req, res, target, mirrorOrigin, runtime, lan) {
 
     const type = String(upstreamRes.headers['content-type'] ?? '')
     if (!type.startsWith('text/html')) {
+      if (rewritten && (req.url ?? '').startsWith('/api')) {
+        // An RPC can answer 200 with `result.ok === false`; keep the reason so
+        // the traffic log explains browser-side failures.
+        const seen = []
+        let seenSize = 0
+        upstreamRes.on('data', (chunk) => {
+          if (seenSize >= 8192) return
+          seen.push(chunk)
+          seenSize += chunk.byteLength
+        })
+        upstreamRes.on('end', () => {
+          try {
+            const parsed = JSON.parse(Buffer.concat(seen).toString('utf8'))
+            const result = parsed?.result
+            if (result?.ok === false) {
+              noteTraffic({
+                at: Date.now(),
+                method: String(req.method ?? 'GET'),
+                path: req.url ?? '/',
+                status,
+                origin: typeof req.headers.origin === 'string' ? req.headers.origin : null,
+                secFetchSite: typeof req.headers['sec-fetch-site'] === 'string' ? req.headers['sec-fetch-site'] : null,
+                rpcError: String(result.error?.code ?? result.error?.message ?? 'unknown'),
+              })
+            }
+          } catch {
+            // Not JSON (attachments, streams): nothing to add.
+          }
+        })
+      }
       res.writeHead(status, headersOut)
       upstreamRes.pipe(res)
       return
@@ -1061,6 +1125,11 @@ async function serveRequest(req, res, target, mirrorOrigin, runtime, secure) {
     return
   }
   const url = new URL(req.url ?? '/', 'http://mirror.invalid')
+  if (url.pathname === '/__mirror/diag') {
+    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' })
+    res.end(diagPage())
+    return
+  }
   if (url.pathname === UNLOCK_PATH) {
     await handleUnlock(req, res, secure === true)
     return
