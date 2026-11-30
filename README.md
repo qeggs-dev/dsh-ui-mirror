@@ -1,5 +1,7 @@
 # UI Port Mirror (@local/dsh-ui-port-mirror)
 
+![DSH 界面端口镜像](./cover.svg)
+
 在**另一个本机端口**上再提供一份 DSH Web 界面（静态资源、`/api` 请求、`/api/remote.mux` WebSocket 全部透明转发），可选对局域网开放。
 
 ## 用法
