@@ -897,6 +897,11 @@ function proxyRequest(req, res, target, mirrorOrigin, runtime, lan) {
     }
 
     const type = String(upstreamRes.headers['content-type'] ?? '')
+    if (type.startsWith('text/html') && (req.url ?? '').startsWith('/api')) {
+      // The listener answered an API call with the application shell: the
+      // proxy cookie was not accepted, so the client will fail to parse it.
+      noteTraffic({ at: Date.now(), method: String(req.method ?? 'GET'), path: req.url ?? '/', status, html: true })
+    }
     if (!type.startsWith('text/html')) {
       if (rewritten && (req.url ?? '').startsWith('/api')) {
         // An RPC can answer 200 with `result.ok === false`; keep the reason so
@@ -1200,7 +1205,13 @@ async function serveRequest(req, res, target, mirrorOrigin, runtime, secure) {
   }
   const session = gate.sessionFrom(req)
   if (session === undefined) {
-    if (req.method === 'GET' || req.method === 'HEAD') {
+    // Only a real navigation may see the QR shell. Scripts, styles, JSON and
+    // API calls must fail loudly: serving them the shell makes a browser
+    // execute HTML as JavaScript (SyntaxError) and hides the real cause.
+    const destination = String(req.headers['sec-fetch-dest'] ?? '')
+    const accept = String(req.headers.accept ?? '')
+    const wantsDocument = destination === 'document' || (destination === '' && accept.includes('text/html'))
+    if ((req.method === 'GET' || req.method === 'HEAD') && wantsDocument) {
       res.writeHead(200, {
         'content-type': 'text/html; charset=utf-8',
         'cache-control': 'no-store',
@@ -1209,7 +1220,7 @@ async function serveRequest(req, res, target, mirrorOrigin, runtime, secure) {
       res.end(shellPage())
       return
     }
-    res.writeHead(401, { 'content-type': 'text/plain; charset=utf-8' }).end('扫码后再试\n')
+    res.writeHead(401, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }).end('{"error":"unauthorized"}\n')
     return
   }
   const upstreamCookie = await upstreamCookieFor(target.origin)

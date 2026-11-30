@@ -166,6 +166,11 @@
           settled = true
           clearTimeout(timer)
           response.clone().text().then(function (text) {
+            if (response.status === 401) {
+              recordError({ type: 'unauthorized', message: url, source: '', line: 0, stack: '' })
+              showVeil('会话已失效，请重新扫码。')
+              return
+            }
             if (response.status >= 400) {
               recordError({ type: 'fetch', message: url + ' -> ' + response.status + ' ' + describeBody(text), source: '', line: 0, stack: '' })
               return
