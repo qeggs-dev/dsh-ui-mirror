@@ -1,5 +1,5 @@
 /** Verify the state push: open the event stream, change the port, expect a frame. */
-const REAL = 'http://127.0.0.1:10566'
+const REAL = process.env.DSH_WEB_URL ?? 'http://127.0.0.1:8081'
 
 const abort = new AbortController()
 const response = await fetch(`${REAL}/ui-port-mirror/events`, { signal: abort.signal, headers: { accept: 'text/event-stream' } })

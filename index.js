@@ -627,13 +627,23 @@ function describe(runtime, options = {}) {
   const httpsPort = runtime.settings.httpsPort
   const exposed = !isLoopback(host)
   const lanUrl = exposed ? lanUrlFor(host, httpsPort) : undefined
-  const guard = gate === undefined ? undefined : {
-    sessions: gate.sessionCount(),
-    pending: gate.pendingList().length,
-    devices: gate.devices.size,
-    ticketExpiresAt: gate.ticket?.alive === true ? gate.ticket.expiresAt : undefined,
-    ticketTtlMs: TICKET_TTL_MS,
-  }
+  const guard = gate === undefined ? undefined : (() => {
+    const claims = gate.pendingList()
+    return {
+      sessions: gate.sessionCount(),
+      pending: claims.length,
+      claims: claims.map((claim) => ({
+        id: claim.id,
+        ip: claim.ip,
+        userAgent: claim.userAgent,
+        createdAt: claim.createdAt,
+        expiresAt: claim.expiresAt,
+      })),
+      devices: gate.devices.size,
+      ticketExpiresAt: gate.ticket?.alive === true ? gate.ticket.expiresAt : undefined,
+      ticketTtlMs: TICKET_TTL_MS,
+    }
+  })()
   return {
     enabled: runtime.settings.enabled,
     port,
@@ -788,7 +798,9 @@ async function probePresence(session) {
  * @param {object} runtime - plugin runtime state.
  */
 async function sweepIdle(runtime) {
+  const claimsBefore = gate.pendingList().length
   gate.purgePending()
+  if (gate.pendingList().length !== claimsBefore) broadcast(runtime)
   const limit = runtime.settings.idleMinutes * 60_000
   for (const session of [...gate.sessions.values()]) {
     const idle = () => Date.now() - Math.max(session.lastSeen, session.lastUserInputAt)
@@ -1143,7 +1155,7 @@ function serveAsset(name, res) {
  * @param {import('node:http').IncomingMessage} req - unlock request.
  * @param {import('node:http').ServerResponse} res - its response.
  */
-async function handleUnlock(req, res, secure) {
+async function handleUnlock(req, res, secure, runtime) {
   if (req.method !== 'POST') {
     res.writeHead(405, { allow: 'POST' }).end()
     return
@@ -1165,6 +1177,8 @@ async function handleUnlock(req, res, secure) {
   }
   gate.clearFailures(ip)
   json(res, 200, { pending: result.pending.id, expiresAt: result.pending.expiresAt })
+  // A new claim must reach the desktop immediately, not on the next poll.
+  if (runtime !== undefined) broadcast(runtime)
 }
 
 /**
@@ -1263,7 +1277,7 @@ async function serveRequest(req, res, target, mirrorOrigin, runtime, secure) {
     return
   }
   if (url.pathname === UNLOCK_PATH) {
-    await handleUnlock(req, res, secure === true)
+    await handleUnlock(req, res, secure === true, runtime)
     return
   }
   if (url.pathname === PENDING_PATH) {

@@ -247,47 +247,6 @@ window.__ModuleLoader__.load({
       return payload
     }
 
-    /**
-     * Subscribe to the Host's state stream. EventSource carries the same-origin
-     * session cookie, so the stream needs no token; when it is unavailable or
-     * keeps failing, fall back to a slow poll so the switch never goes stale.
-     * @param onState - called with every state snapshot the Host publishes.
-     * @returns the unsubscribe function.
-     */
-    function watchState(onState) {
-      const emit = (value) => {
-        if (looksLikeState(value)) onState(value)
-      }
-      if (typeof EventSource !== 'function') {
-        const interval = setInterval(() => void fetchState().then(emit, () => {}), 15000)
-        return () => clearInterval(interval)
-      }
-      const source = new EventSource(EVENTS_URL)
-      let poll = null
-      const pollNow = () => {
-        if (poll !== null) return
-        poll = setInterval(() => void fetchState().then(emit, () => {}), 15000)
-      }
-      source.onmessage = (event) => {
-        try {
-          emit(JSON.parse(event.data))
-        } catch {
-          // A malformed frame is replaced by the next snapshot.
-        }
-      }
-      source.onopen = () => {
-        if (poll !== null) {
-          clearInterval(poll)
-          poll = null
-        }
-      }
-      source.onerror = pollNow
-      return () => {
-        source.close()
-        if (poll !== null) clearInterval(poll)
-      }
-    }
-
     function MirrorSwitch({ checked, disabled, pending, label, onChange }) {
       return h(
         'button',
@@ -306,12 +265,85 @@ window.__ModuleLoader__.load({
     }
 
     /**
+     * One state feed for the whole client half: a single EventSource fanned out
+     * to every consumer, with a slow poll only while the stream is unavailable.
+     * Pending claims ride in the same frames (`guard.claims`), so no component
+     * has to poll `/ui-port-mirror/pending`.
+     */
+    const mirrorFeed = { value: null, listeners: new Set(), source: null, poll: null, started: false }
+
+    function emitMirrorState(value) {
+      if (!looksLikeState(value)) return value
+      mirrorFeed.value = value
+      for (const listener of [...mirrorFeed.listeners]) {
+        try {
+          listener(value)
+        } catch {
+          // One broken subscriber must not starve the others.
+        }
+      }
+      return value
+    }
+
+    function ensureMirrorFeed() {
+      if (mirrorFeed.started) return
+      mirrorFeed.started = true
+      const pollEvery = (delay) => {
+        if (mirrorFeed.poll !== null) return
+        const tick = () => {
+          void fetchState().then(emitMirrorState, () => {})
+        }
+        mirrorFeed.poll = setInterval(tick, delay)
+        void tick()
+      }
+      if (typeof EventSource !== 'function') {
+        pollEvery(15000)
+        return
+      }
+      const source = new EventSource(EVENTS_URL)
+      mirrorFeed.source = source
+      source.onmessage = (event) => {
+        try {
+          emitMirrorState(JSON.parse(event.data))
+        } catch {
+          // A malformed frame is replaced by the next snapshot.
+        }
+      }
+      source.onopen = () => {
+        if (mirrorFeed.poll !== null) {
+          clearInterval(mirrorFeed.poll)
+          mirrorFeed.poll = null
+        }
+      }
+      source.onerror = () => pollEvery(15000)
+    }
+
+    /**
+     * Subscribe to the shared mirror state.
+     * @returns the latest snapshot, or null before the first frame.
+     */
+    function useMirrorState() {
+      const [snapshot, setSnapshot] = useState(() => mirrorFeed.value)
+      useEffect(() => {
+        ensureMirrorFeed()
+        const listener = (value) => setSnapshot(value)
+        mirrorFeed.listeners.add(listener)
+        if (mirrorFeed.value !== null) setSnapshot(mirrorFeed.value)
+        else void fetchState().then(emitMirrorState, () => {})
+        return () => {
+          mirrorFeed.listeners.delete(listener)
+        }
+      }, [])
+      return snapshot
+    }
+
+    /**
      * Sidebar-foot toggle: the same switch as the Settings page, always one
-     * click away. Off keeps the two-step confirmation, on is immediate; a 15 s
-     * refresh keeps it honest when the Settings page changed the mirror.
+     * click away. Off keeps the two-step confirmation, on is immediate; the
+     * shared state feed keeps it honest when the Settings page changed it.
      */
     function FooterToggle({ t, wide }) {
-      const [state, setState] = useState(null)
+      const state = useMirrorState()
       const [pending, setPending] = useState(false)
       const [busy, setBusy] = useState(false)
       const alive = useRef(true)
@@ -395,15 +427,8 @@ window.__ModuleLoader__.load({
 
       useEffect(() => {
         alive.current = true
-        const stop = watchState((next) => {
-          if (alive.current) setState(next)
-        })
-        void fetchState().then((next) => {
-          if (alive.current) setState(next)
-        }, () => {})
         return () => {
           alive.current = false
-          stop()
           if (timer.current !== null) clearTimeout(timer.current)
           timer.current = null
           cancelQr()
@@ -435,12 +460,12 @@ window.__ModuleLoader__.load({
             if (response.status === 401 || response.status === 403) tokenRef.current = ''
             throw new Error(detailOf(payload, response))
           }
-          if (alive.current) setState(payload)
+          emitMirrorState(payload)
         } catch {
-          // Stopping through this very page closes the socket; the refresh
-          // timer above settles the final state either way.
+          // Stopping through this very page closes the socket; the shared feed
+          // settles the final state either way.
           setTimeout(() => {
-            if (alive.current) void fetchState().then((next) => { if (alive.current) setState(next) }, () => {})
+            void fetchState().then(emitMirrorState, () => {})
           }, 700)
         } finally {
           if (alive.current) setBusy(false)
@@ -542,37 +567,15 @@ window.__ModuleLoader__.load({
 
     /**
      * Frame-wide popup for a device that scanned a QR and is waiting for the
-     * desktop to allow it. Polls the Host directly so it works without the
-     * settings panel being open.
+     * desktop to allow it. It reads the shared state feed, so a new claim
+     * arrives on the SSE frame instead of a two-second poll.
      */
     function PendingApproval({ t }) {
-      const [claims, setClaims] = useState([])
+      const state = useMirrorState()
       const [remember, setRemember] = useState(true)
       const [busy, setBusy] = useState(false)
-      const alive = useRef(true)
+      const [decided, setDecided] = useState([])
       const tokenRef = useRef('')
-
-      useEffect(() => {
-        alive.current = true
-        const refresh = async () => {
-          try {
-            const response = await fetch('/ui-port-mirror/pending', { cache: 'no-store' })
-            if (!response.ok) return
-            const payload = await readJson(response)
-            if (alive.current && Array.isArray(payload.pending)) setClaims(payload.pending)
-          } catch {
-            // The next tick retries.
-          }
-        }
-        void refresh()
-        const timer = setInterval(() => {
-          void refresh()
-        }, 2000)
-        return () => {
-          alive.current = false
-          clearInterval(timer)
-        }
-      }, [])
 
       const decide = async (id, approve) => {
         if (busy) return
@@ -593,15 +596,17 @@ window.__ModuleLoader__.load({
             body: JSON.stringify({ id, approve, remember }),
           })
           if (response.status === 403) tokenRef.current = ''
-          if (alive.current) setClaims((current) => current.filter((item) => item.id !== id))
+          setDecided((current) => (current.includes(id) ? current : [...current, id]))
         } catch {
-          // A failed decision simply leaves the claim for the next poll.
+          // A failed decision leaves the claim for the next state frame.
         } finally {
-          if (alive.current) setBusy(false)
+          setBusy(false)
         }
       }
 
       if (typeof window !== 'undefined' && window.__UIPM_LAN === true) return null
+      const claims = (Array.isArray(state?.guard?.claims) ? state.guard.claims : [])
+        .filter((claim) => !decided.includes(claim.id))
       if (claims.length === 0) return null
       return h('div', { style: styles.requestCard },
         h('div', { style: styles.requestTitle }, t('requestTitle')),
@@ -653,7 +658,10 @@ window.__ModuleLoader__.load({
     }
 
     function SettingsPage({ t }) {
-      const [state, setState] = useState(null)
+      const state = useMirrorState()
+      // Publishing through the shared feed keeps the sidebar switch, the
+      // approval popup and this page on one snapshot.
+      const setState = emitMirrorState
       const [portDraft, setPortDraft] = useState('')
       const [hostDraft, setHostDraft] = useState('')
       const [httpsDraft, setHttpsDraft] = useState('')
@@ -663,8 +671,6 @@ window.__ModuleLoader__.load({
       const [busy, setBusy] = useState(false)
       const [pendingOff, setPendingOff] = useState(false)
       const [qrTick, setQrTick] = useState(0)
-      const [pendingClaims, setPendingClaims] = useState([])
-      const [deviceCount, setDeviceCount] = useState(0)
       const [rememberDevice, setRememberDevice] = useState(true)
       const alive = useRef(true)
       const busyRef = useRef(false)
@@ -675,7 +681,7 @@ window.__ModuleLoader__.load({
         setLoadError('')
         try {
           const next = await fetchState()
-          if (alive.current) setState(next)
+          if (alive.current) emitMirrorState(next)
         } catch (error) {
           if (alive.current) setLoadError(messageOf(error))
         }
@@ -692,37 +698,10 @@ window.__ModuleLoader__.load({
         // eslint-disable-next-line react-hooks/exhaustive-deps
       }, [])
 
-      // The footer switch and this page drive the same Host state; the stream
-      // keeps whichever one the user touched last visible in both.
-      useEffect(() => watchState((next) => {
-        if (alive.current) setState(next)
-      }), [])
-
-      const refreshPending = async () => {
-        try {
-          const response = await fetch('/ui-port-mirror/pending', { cache: 'no-store' })
-          const payload = await readJson(response)
-          if (!alive.current || !response.ok) return
-          if (Array.isArray(payload.pending)) setPendingClaims(payload.pending)
-          if (typeof payload.devices === 'number') setDeviceCount(payload.devices)
-        } catch {
-          // Keep the previous list; the next tick retries.
-        }
-      }
-
-      useEffect(() => {
-        void refreshPending()
-        const timer = setInterval(() => {
-          void refreshPending()
-        }, 2000)
-        return () => clearInterval(timer)
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-      }, [])
-
+      // Pending claims arrive inside the shared state frames; no polling.
+      const pendingClaims = Array.isArray(state?.guard?.claims) ? state.guard.claims : []
       const decide = (id, approve) => {
-        void postSettings('/ui-port-mirror/pending', () => {
-          void refreshPending()
-        }, { id, approve, remember: rememberDevice })
+        void postSettings('/ui-port-mirror/pending', undefined, { id, approve, remember: rememberDevice })
       }
 
       // Keep the shown QR alive: tickets expire after 120 s, so re-request the

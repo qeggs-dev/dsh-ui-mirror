@@ -34,11 +34,23 @@ const needles = [
   'ui-port-mirror-request',
   'settings.section.icon',
   'MirrorIcon',
+  'mirrorFeed',
+  'useMirrorState',
+  'guard?.claims',
 ]
 for (const needle of needles) {
   console.log(`  ${needle}: ${text.includes(needle)}`)
 }
 if (response.status !== 200) throw new Error('client bundle did not load')
 if (!needles.every((needle) => text.includes(needle))) throw new Error('client bundle is stale')
+
+// One shared feed, three consumers, and no residual pending polling.
+const consumers = (text.match(/useMirrorState\(/g) ?? []).length
+if (consumers < 3) throw new Error(`shared state hook used ${consumers} times, expected 3`)
+if (/setInterval\([^)]*,\s*2000\)/.test(text)) throw new Error('a 2 s interval is still present')
+if (/fetch\('\/ui-port-mirror\/pending',\s*\{\s*cache/.test(text)) {
+  throw new Error('a GET poll of /ui-port-mirror/pending is still present')
+}
+console.log(`shared feed consumers: ${consumers}`)
 console.log('OK')
 
