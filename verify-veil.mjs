@@ -3,6 +3,12 @@ process.env.NODE_TLS_REJECT_UNAUTHORIZED = '0'
 
 import { createHash, randomBytes } from 'node:crypto'
 
+// This script revokes every session AND forgets every remembered device.
+if (process.env.UIPM_TEST_ALLOW_DESTRUCTIVE !== '1') {
+  console.log('verify-veil is destructive: it calls the revoke-all endpoint. Set UIPM_TEST_ALLOW_DESTRUCTIVE=1 on a throwaway profile.')
+  process.exit(0)
+}
+
 const REAL = process.env.DSH_WEB_URL ?? 'http://127.0.0.1:3971'
 const LAN = process.env.LAN_IP ?? '192.168.0.113'
 const MIRROR = `https://${LAN}:8443`

@@ -33,7 +33,7 @@ Scanning or pasting the link only **asks to connect**:
 2. The desktop **pops up an “A device wants to connect” card in the bottom-right corner** (the settings page does not have to be open) with the IP, User-Agent and time, a **Remember this device** checkbox (on by default), and **Allow / Deny**. The same list appears under **Settings → UI Port Mirror → Waiting for approval**; the sidebar dot turns amber while a request waits.
 3. Only after approval does the device receive `uipm_session`; a denial or 120 seconds without an answer expires the claim and the device must scan again.
 
-**How remembering works**: on approval the server creates a 32-byte `secret` and stores only `sha256(secret + ':' + approvedAt)` in `%DSH_HOME%\plugin-data\dsh-ui-port-mirror\devices.json`; `{secret, at}` is handed to the device once and kept in its `localStorage`. The next visit to `https://<ip>:8443/` **tries that `{secret, at}` first** and enters on success; only a failure (revoked, mirror restarted, browser storage cleared, another device) falls back to the scanner. **Revoke all devices** forgets them as well.
+**How remembering works**: on approval the server creates a 32-byte `secret` and stores only `sha256(secret + ':' + approvedAt)` in `%DSH_HOME%\plugin-data\dsh-ui-port-mirror\devices.json`; `{secret, at}` is handed to the device once and kept in its `localStorage`. The next visit to `https://<ip>:8443/` **tries that `{secret, at}` first** and enters on success; only a failure (revoked via **Revoke all devices**, browser storage cleared, another device) falls back to the scanner. Stopping/restarting the mirror or changing its port, listen IP or certificate invalidates live sessions and unused tickets but keeps remembered devices, so reopening the page signs them back in. **Revoke all devices** is the one action that forgets them.
 
 ## Idle disconnect and desensitised activity
 
@@ -55,4 +55,4 @@ The presence SSE stream and its report POSTs **never** refresh `lastSeen`, so a 
 
 ## Switch semantics
 
-Turning the mirror off, turning it back on, changing the port or changing the listen IP **invalidates every session and unused ticket**: old cookies return to the scanner, old QR codes stop working. The sidebar switch turns on with one click and off in two (the first click becomes “Confirm stop?” and can be undone within 6 seconds).
+Turning the mirror off, turning it back on, changing the port or changing the listen IP **invalidates every session and unused ticket**: old cookies return to the scanner, old QR codes stop working. It **does not forget remembered devices**. The sidebar switch turns on with one click and off in two (the first click becomes “Confirm stop?” and can be undone within 6 seconds).

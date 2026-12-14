@@ -129,15 +129,22 @@ console.log(`HTTPS /api: ${api.status} (403 = rejected, 404 = authenticated)`)
 
 console.log(`WSS upgrade: ${await upgrade()}`)
 
-const revoke = await fetch(`${REAL}/ui-port-mirror/revoke`, {
-  method: 'POST',
-  headers: { 'content-type': 'application/json', 'x-dsh-ui-port-mirror': token },
-  body: '{}',
-})
-console.log(`revoke: ${revoke.status} revoked=${(await revoke.json()).revoked}`)
+// Destructive: the revoke endpoint forgets every remembered device. Never run
+// that against the live profile; opt in only on a throwaway profile.
+if (process.env.UIPM_TEST_ALLOW_DESTRUCTIVE === '1') {
+  const revoke = await fetch(`${REAL}/ui-port-mirror/revoke`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-dsh-ui-port-mirror': token },
+    body: '{}',
+  })
+  const revokedBody = await revoke.json()
+  console.log(`revoke: ${revoke.status} revoked=${revokedBody.revoked} forgotten=${revokedBody.forgotten}`)
 
-const after = await fetch(`${MIRROR}/`, { headers: { cookie: first.cookie } })
-console.log(`after revoke: ${after.status} shell=${(await after.text()).includes(SHELL_MARK)}`)
+  const after = await fetch(`${MIRROR}/`, { headers: { cookie: first.cookie } })
+  console.log(`after revoke: ${after.status} shell=${(await after.text()).includes(SHELL_MARK)}`)
+} else {
+  console.log('revoke: skipped (destructive to remembered devices; set UIPM_TEST_ALLOW_DESTRUCTIVE=1 on a throwaway profile)')
+}
 
 const loopback = await fetch('http://127.0.0.1:8081/', { redirect: 'manual' })
 console.log(`loopback: ${loopback.status} (303 token exchange expected)`)

@@ -1918,9 +1918,11 @@ export function apply(ctx, config) {
       return
     }
     const revoked = gate.revoke()
+    // "Invalidate all devices" is the only action that forgets remembered ones.
+    const forgotten = gate.forgetDevices()
     persistDevices()
     broadcast(runtime)
-    json(res, 200, { ok: true, revoked, ...describe(runtime) })
+    json(res, 200, { ok: true, revoked, forgotten, ...describe(runtime) })
   })
 
   route('/ui-port-mirror/pending', (req, res) => {

@@ -400,7 +400,10 @@ export class LanGate {
   }
 
   /**
-   * Drop every session and the current ticket.
+   * Drop every session, pending claim and the current ticket. Remembered
+   * devices stay: a listener setting change must not sign every phone out for
+   * good. Callers that mean "forget every device" (the revoke-all endpoint)
+   * also call forgetDevices().
    * @param {string} reason - surfaced to open pages so they can explain why.
    * @returns the revoked count.
    */
@@ -410,8 +413,6 @@ export class LanGate {
     for (const request of this.pending.values()) {
       if (request.status === 'pending') request.status = 'denied'
     }
-    // "Invalidate all devices" must also forget remembered ones.
-    this.devices.clear()
     this.issueTicket()
     return count
   }
