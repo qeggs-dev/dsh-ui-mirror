@@ -312,36 +312,145 @@ socket.onclose = function (event) { log('ws close code=' + event.code + ' reason
 
 function shellPage() {
   return `<!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>需要扫码</title>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<title>连接 DSH</title>
+<script>
+(function () {
+  var theme = ''
+  try { theme = localStorage.getItem('uipm.theme') || '' } catch (error) {}
+  if (theme !== 'light' && theme !== 'dark') {
+    try {
+      var preferred = new URLSearchParams(location.search).get('theme')
+      if (preferred === 'light' || preferred === 'dark') theme = preferred
+    } catch (error) {}
+  }
+  if (theme !== 'light' && theme !== 'dark') {
+    theme = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
+  }
+  document.documentElement.setAttribute('data-theme', theme)
+})()
+</script>
 <style>
-body{margin:0;min-height:100vh;display:grid;place-items:center;background:#14161a;color:#e6e8eb;
-font:14px/1.7 -apple-system,"Segoe UI","Microsoft YaHei",sans-serif}
-main{max-width:520px;padding:28px 24px}
-h1{margin:0 0 12px;font-size:18px;font-weight:600}
-p{margin:0 0 10px;color:#a8adb6}
-b{color:#e6e8eb}
-.err{color:#e06c75;white-space:pre-wrap}
-code{background:#1f2228;border-radius:4px;padding:1px 5px;color:#e6e8eb}
-.stage{display:none;margin:0 0 8px;position:relative;overflow:hidden;border-radius:12px;background:#000}
-.stage video{display:block;width:100%;max-height:56vh;border-radius:12px;background:#000;transition:transform .16s ease}
-.hint{color:#8b919a;font-size:12px;margin:0 0 10px}
-.row{display:flex;gap:10px;margin:4px 0 12px}
-button{font:inherit;color:#e6e8eb;background:#23262c;border:1px solid #3a3f47;border-radius:8px;padding:8px 14px;cursor:pointer}
-</style></head>
-<body><main>
-<h1>连接 DSH</h1>
-<p>把电脑上「设置 → 界面端口镜像」里的二维码对准下面的画面；没有摄像头就用电脑上的「复制链接」把链接发到这台设备。</p>
-<div id="stage" class="stage"><video id="camera" playsinline muted autoplay></video></div>
-<p class="hint">二维码较小或距离较远时，双击画面放大到 3×，再双击还原。</p>
-<div class="row">
-  <button id="open" type="button">打开摄像头扫描</button>
-  <button id="stop" type="button" style="display:none">停止</button>
-</div>
-<p class="hint" id="status"></p>
-<p class="err" id="err"></p>
+:root{color-scheme:light;--bg:#eef2f8;--surface:rgba(255,255,255,.8);--surface-solid:#fff;--bg-2:#f4f7fc;--text:#0b1220;--muted:#55657d;--faint:#8494aa;--border:rgba(15,23,42,.09);--border-strong:rgba(15,23,42,.16);--accent:#2563eb;--accent-2:#7c3aed;--on-accent:#fff;--accent-soft:rgba(37,99,235,.09);--ring:rgba(37,99,235,.3);--danger:#dc2626;--danger-soft:rgba(220,38,38,.08);--ok:#10b981;--mesh-1:rgba(59,130,246,.26);--mesh-2:rgba(139,92,246,.22);--mesh-3:rgba(16,185,129,.12);--shadow:0 32px 70px -32px rgba(30,64,175,.4),0 2px 8px rgba(15,23,42,.05)}
+:root[data-theme="dark"]{color-scheme:dark;--bg:#070b15;--surface:rgba(17,25,42,.8);--surface-solid:#111a2b;--bg-2:#0b1322;--text:#e9eefb;--muted:#94a5be;--faint:#6b7c95;--border:rgba(148,163,184,.16);--border-strong:rgba(148,163,184,.28);--accent:#60a5fa;--accent-2:#a78bfa;--on-accent:#071023;--accent-soft:rgba(96,165,250,.12);--ring:rgba(96,165,250,.45);--danger:#fca5a5;--danger-soft:rgba(248,113,113,.1);--ok:#34d399;--mesh-1:rgba(37,99,235,.34);--mesh-2:rgba(124,58,237,.28);--mesh-3:rgba(16,185,129,.1);--shadow:0 40px 90px -32px rgba(0,0,0,.85),0 2px 8px rgba(0,0,0,.3)}
+*{box-sizing:border-box}
+html{min-height:100%}
+body{margin:0;min-height:100vh;position:relative;isolation:isolate;overflow-x:hidden;display:flex;flex-direction:column;background:var(--bg);color:var(--text);font:15px/1.6 ui-sans-serif,-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;-webkit-font-smoothing:antialiased;transition:background .3s ease,color .3s ease}
+.mesh{position:fixed;inset:0;z-index:-1;overflow:hidden;pointer-events:none}
+.mesh::before,.mesh::after{content:"";position:absolute;width:70vmax;height:70vmax;border-radius:50%;filter:blur(10px)}
+.mesh::before{left:-24vmax;top:-30vmax;background:radial-gradient(closest-side,var(--mesh-1),transparent)}
+.mesh::after{right:-26vmax;bottom:-34vmax;background:radial-gradient(closest-side,var(--mesh-2),transparent)}
+.topbar{width:100%;max-width:1040px;margin:0 auto;padding:22px 20px 0;display:flex;align-items:center;justify-content:space-between;gap:14px}
+.brand{display:flex;align-items:center;gap:11px;min-width:0}
+.brand-icon{flex:none;width:38px;height:38px;border-radius:12px;display:grid;place-items:center;color:#fff;background:linear-gradient(135deg,#2563eb,#7c3aed);box-shadow:0 10px 22px -10px rgba(37,99,235,.7)}
+.brand-text{min-width:0}
+.brand-text b{display:block;font-size:14px;letter-spacing:.01em;line-height:1.25}
+.brand-text small{display:block;font-size:11.5px;color:var(--faint);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.theme-toggle{flex:none;display:inline-flex;align-items:center;gap:7px;padding:8px 13px;border-radius:999px;border:1px solid var(--border);background:var(--surface);color:var(--muted);font:inherit;font-size:12.5px;font-weight:500;cursor:pointer;backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);transition:color .2s,border-color .2s,transform .15s}
+.theme-toggle:hover{color:var(--text);border-color:var(--border-strong)}
+.theme-toggle:active{transform:scale(.97)}
+.theme-toggle svg{display:none}
+.theme-toggle .moon{display:block}
+:root[data-theme="dark"] .theme-toggle .moon{display:none}
+:root[data-theme="dark"] .theme-toggle .sun{display:block}
+.theme-toggle:focus-visible,.btn:focus-visible{outline:none;box-shadow:0 0 0 4px var(--ring)}
+.shell{width:100%;flex:1 0 auto;max-width:1040px;margin:0 auto;padding:28px 20px 14px;display:grid;gap:20px;align-items:start}
+@media (min-width:860px){.shell{grid-template-columns:minmax(0,1.55fr) minmax(0,1fr);padding-top:42px;gap:24px}}
+.card{position:relative;border-radius:28px;border:1px solid var(--border);background:var(--surface);backdrop-filter:blur(22px) saturate(1.4);-webkit-backdrop-filter:blur(22px) saturate(1.4);box-shadow:var(--shadow);padding:clamp(22px,4vw,36px);animation:rise .55s cubic-bezier(.2,.8,.2,1) both;transition:background .3s,border-color .3s}
+.guide{animation-delay:.09s}
+.eyebrow{display:inline-flex;align-items:center;gap:8px;padding:5px 11px;border-radius:999px;background:var(--accent-soft);color:var(--accent);font-size:11.5px;font-weight:600;letter-spacing:.03em}
+.pulse{width:7px;height:7px;border-radius:50%;background:var(--ok);animation:pulse 2.4s ease-out infinite}
+h1{margin:16px 0 10px;font-size:clamp(29px,5.4vw,40px);line-height:1.12;letter-spacing:-.025em;font-weight:700;background:linear-gradient(110deg,var(--text) 20%,var(--accent) 60%,var(--accent-2));-webkit-background-clip:text;background-clip:text;color:transparent}
+.lede{margin:0 0 22px;max-width:56ch;color:var(--muted);font-size:14px;line-height:1.8}
+.stage{display:none;position:relative;margin:0 0 14px;border-radius:20px;overflow:hidden;background:#000;aspect-ratio:4/3;max-height:52vh;box-shadow:0 24px 48px -24px rgba(0,0,0,.6)}
+.stage video{display:block;width:100%;height:100%;object-fit:cover;background:#000;border-radius:20px;transition:transform .16s ease}
+.frame{position:absolute;inset:11%;pointer-events:none}
+.frame::before,.frame::after,.frame span::before,.frame span::after{content:"";position:absolute;width:26px;height:26px;border:3px solid rgba(255,255,255,.92);filter:drop-shadow(0 0 4px rgba(0,0,0,.5))}
+.frame::before{left:0;top:0;border-right:0;border-bottom:0;border-top-left-radius:12px}
+.frame::after{right:0;top:0;border-left:0;border-bottom:0;border-top-right-radius:12px}
+.frame span::before{left:0;bottom:0;border-right:0;border-top:0;border-bottom-left-radius:12px}
+.frame span::after{right:0;bottom:0;border-left:0;border-top:0;border-bottom-right-radius:12px}
+.scanline{position:absolute;left:11%;right:11%;top:11%;height:2px;pointer-events:none;background:linear-gradient(90deg,transparent,var(--accent),transparent);box-shadow:0 0 16px var(--accent);opacity:.9;animation:scan 2.8s ease-in-out infinite}
+.zoom-chip{position:absolute;right:12px;bottom:12px;padding:4px 10px;border-radius:999px;background:rgba(0,0,0,.55);color:#fff;font-size:11px;letter-spacing:.02em;pointer-events:none;backdrop-filter:blur(8px)}
+.hint{margin:0;color:var(--muted);font-size:13px;line-height:1.6}
+.zoom-hint{margin:-4px 0 14px;font-size:12px;color:var(--faint)}
+.actions{display:flex;gap:10px;flex-wrap:wrap;margin:4px 0 14px}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:9px;font:inherit;font-size:14.5px;font-weight:600;line-height:1;padding:14px 21px;border-radius:14px;border:1px solid transparent;cursor:pointer;-webkit-tap-highlight-color:transparent;transition:transform .15s,box-shadow .2s,filter .2s}
+.btn:active{transform:translateY(1px) scale(.99)}
+.btn.primary{color:var(--on-accent);background:linear-gradient(135deg,var(--accent),var(--accent-2));box-shadow:0 16px 30px -16px var(--accent),inset 0 1px 0 rgba(255,255,255,.22)}
+.btn.primary:hover{filter:brightness(1.06)}
+.btn.ghost{color:var(--text);background:var(--accent-soft);border-color:var(--border)}
+#status{display:inline-flex;align-items:center;gap:8px;padding:7px 12px;margin:0 0 10px;border-radius:999px;background:var(--accent-soft);color:var(--accent);font-size:12.5px;font-weight:500}
+#status:empty{display:none}
+#status::before{content:"";width:7px;height:7px;flex:none;border-radius:50%;background:currentColor;animation:blink 1.3s ease-in-out infinite}
+.err{margin:12px 0 0;padding:11px 14px;border-radius:12px;background:var(--danger-soft);color:var(--danger);font-size:13px;line-height:1.65;white-space:pre-wrap;word-break:break-word}
+.err:empty{display:none}
+.guide h2{margin:0 0 8px;font-size:12px;font-weight:600;letter-spacing:.14em;text-transform:uppercase;color:var(--faint)}
+.steps{list-style:none;margin:0;padding:0}
+.steps li{display:flex;gap:13px;padding:14px 0;align-items:flex-start}
+.steps li+li{border-top:1px solid var(--border)}
+.num{flex:none;width:30px;height:30px;border-radius:10px;display:grid;place-items:center;font-size:12.5px;font-weight:700;color:var(--accent);background:var(--accent-soft);border:1px solid var(--border)}
+.steps b{display:block;font-size:14px;font-weight:600;margin:2px 0 1px}
+.steps p{margin:0;color:var(--muted);font-size:12.5px;line-height:1.65}
+.tip{display:flex;gap:10px;margin-top:14px;padding:13px 14px;border-radius:14px;background:var(--bg-2);border:1px dashed var(--border-strong);color:var(--muted);font-size:12px;line-height:1.65}
+.tip svg{flex:none;margin-top:1px;color:var(--accent)}
+.tip p{margin:0}
+footer{width:100%;max-width:1040px;margin:0 auto;padding:4px 20px 26px;text-align:center;color:var(--faint);font-size:11.5px;letter-spacing:.02em}
+@keyframes rise{from{transform:translateY(12px)}to{transform:none}}
+@keyframes pulse{0%{box-shadow:0 0 0 0 rgba(16,185,129,.5)}70%{box-shadow:0 0 0 7px rgba(16,185,129,0)}100%{box-shadow:0 0 0 0 rgba(16,185,129,0)}}
+@keyframes scan{0%{top:11%}50%{top:88%}100%{top:11%}}
+@keyframes blink{0%,100%{opacity:1}50%{opacity:.35}}
+@media (max-width:430px){.topbar{padding:16px 14px 0}.brand-text small{display:none}.shell{padding:18px 14px 10px;gap:16px}.card{border-radius:24px}.btn{padding:13px 18px}}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<div class="mesh" aria-hidden="true"></div>
+<header class="topbar">
+  <div class="brand">
+    <span class="brand-icon" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="2.5"/><path d="M8 20h8M12 16v4"/><path d="M7.5 8.5h4M7.5 11.5h7"/></svg></span>
+    <span class="brand-text"><b>UI Port Mirror</b><small>DeepSeek Harness · 局域网界面镜像</small></span>
+  </div>
+  <button id="theme-toggle" class="theme-toggle" type="button" aria-label="切换为暗色样式" title="切换为暗色样式">
+    <svg class="moon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.5 14.5A8.5 8.5 0 0 1 9.5 3.5a8.5 8.5 0 1 0 11 11z"/></svg>
+    <svg class="sun" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
+    <span id="theme-label">暗色</span>
+  </button>
+</header>
+<main class="shell">
+  <section class="card hero">
+    <div class="eyebrow"><span class="pulse"></span>安全连接 · 仅限局域网</div>
+    <h1>连接 DSH</h1>
+    <p class="lede">在电脑上打开「设置 → 界面端口镜像」显示二维码，然后用这台设备扫描下面的画面。连接需要你在电脑上确认后才会生效。</p>
+    <div id="stage" class="stage">
+      <video id="camera" playsinline muted autoplay></video>
+      <div class="frame" aria-hidden="true"><span></span></div>
+      <div class="scanline" aria-hidden="true"></div>
+      <span class="zoom-chip">双击放大 3×</span>
+    </div>
+    <p class="hint zoom-hint">二维码较小或距离较远时，双击画面放大到 3×，再双击还原。</p>
+    <div class="actions">
+      <button id="open" class="btn primary" type="button"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.5 5h-5L8 7H5a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3z"/><circle cx="12" cy="13" r="3.2"/></svg>打开摄像头扫描</button>
+      <button id="stop" class="btn ghost" type="button" style="display:none">停止</button>
+    </div>
+    <p class="hint" id="status" role="status" aria-live="polite"></p>
+    <p class="err" id="err" role="alert"></p>
+  </section>
+  <aside class="card guide">
+    <h2>三步完成连接</h2>
+    <ol class="steps">
+      <li><span class="num">1</span><div><b>显示二维码</b><p>在电脑上打开「设置 → 界面端口镜像」，让二维码保持显示。</p></div></li>
+      <li><span class="num">2</span><div><b>扫码并批准</b><p>把二维码对准上面的画面，然后在电脑上确认这次连接。</p></div></li>
+      <li><span class="num">3</span><div><b>进入应用</b><p>批准后自动打开镜像界面；选择记住设备，下次可直接进入。</p></div></li>
+    </ol>
+    <div class="tip"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.1 0l2-2a5 5 0 0 0-7.1-7.1l-1.1 1.1"/><path d="M14 11a5 5 0 0 0-7.1 0l-2 2a5 5 0 0 0 7.1 7.1l1.1-1.1"/></svg><p>没有摄像头？在电脑上点「复制链接」，把链接发到这台设备打开即可。</p></div>
+  </aside>
 </main>
+<footer>二维码 120 秒内有效 · 连接需要电脑确认 · 仅在局域网内可用</footer>
 <script src="/__mirror/assets/sha256.js"></script>
 <script src="/__mirror/assets/jsqr.js"></script>
 <script>
@@ -586,6 +695,27 @@ button{font:inherit;color:#e6e8eb;background:#23262c;border:1px solid #3a3f47;bo
       if (!ok) setTimeout(startCamera, 400)
     })
   }
+})()
+</script>
+<script>
+(function () {
+  var root = document.documentElement
+  var button = document.getElementById('theme-toggle')
+  var label = document.getElementById('theme-label')
+  function sync() {
+    var dark = root.getAttribute('data-theme') === 'dark'
+    label.textContent = dark ? '亮色' : '暗色'
+    var text = dark ? '切换为亮色样式' : '切换为暗色样式'
+    button.setAttribute('aria-label', text)
+    button.setAttribute('title', text)
+  }
+  sync()
+  button.addEventListener('click', function () {
+    var next = root.getAttribute('data-theme') === 'dark' ? 'light' : 'dark'
+    root.setAttribute('data-theme', next)
+    try { localStorage.setItem('uipm.theme', next) } catch (error) {}
+    sync()
+  })
 })()
 </script>
 </body></html>`

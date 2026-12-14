@@ -4,7 +4,8 @@ process.env.NODE_TLS_REJECT_UNAUTHORIZED = '0'
 const LAN = process.env.LAN_IP ?? '192.168.0.113'
 const BASE = `https://${LAN}:8443`
 
-const page = await fetch(`${BASE}/`)
+// A browser navigation sends these; the mirror only serves the shell to documents.
+const page = await fetch(`${BASE}/`, { headers: { accept: 'text/html', 'sec-fetch-dest': 'document' } })
 const html = await page.text()
 console.log(`shell ${page.status} bytes=${html.length}`)
 const needles = [
@@ -28,6 +29,11 @@ const needles = [
   'tryRemember',
   '等待电脑上确认',
   'uipm.remember',
+  'data-theme',
+  'theme-toggle',
+  'prefers-color-scheme',
+  'uipm.theme',
+  'prefers-reduced-motion',
 ]
 for (const needle of needles) {
   console.log(`  ${needle}: ${html.includes(needle)}`)
