@@ -655,7 +655,7 @@ function describe(runtime, options = {}) {
     tls: mirror?.https === true,
     tlsSource: runtime.tlsSource,
     mint: lastMint,
-    connectionReady: typeof resolved()?.authenticatedUrl === 'function',
+    connectionReady: tokenExchangeAvailable(),
     tlsCertFile: runtime.settings.tlsCertFile,
     tlsKeyFile: runtime.settings.tlsKeyFile,
     url: runtime.listening ? `http://${urlHost(host)}:${String(port)}/` : undefined,
@@ -665,7 +665,7 @@ function describe(runtime, options = {}) {
     error: runtime.error,
     httpsError: runtime.httpsError,
     config: { ...runtime.baseline },
-    tokenExchange: typeof resolved()?.authenticatedUrl === 'function',
+    tokenExchange: tokenExchangeAvailable(),
   }
 }
 
@@ -913,7 +913,7 @@ function proxyRequest(req, res, target, mirrorOrigin, runtime, lan) {
     const isApi = (req.url ?? '/').startsWith('/api')
     const hasToken = (req.url ?? '').includes('token=')
     const connection = resolved()
-    const canExchange = typeof connection?.authenticatedUrl === 'function'
+    const canExchange = tokenExchangeAvailable()
 
     if (status === 401 && isDocument && !isApi && !hasToken && (method === 'GET' || method === 'HEAD')) {
       upstreamRes.resume()
@@ -928,7 +928,7 @@ function proxyRequest(req, res, target, mirrorOrigin, runtime, lan) {
         const requested = new URL(req.url ?? '/', mirrorOrigin).href
         let location
         try {
-          location = connection.authenticatedUrl(requested)
+          location = tokenizedUrl(requested)
         } catch {
           location = undefined
         }
@@ -1085,19 +1085,51 @@ function liveOrigin() {
   }
 }
 
+/**
+ * Ask the Host for a URL carrying the process launch token.
+ * DSH 0.2 exposed `connection.authenticatedUrl`; since 0.3 the token provider
+ * contributes its signed entry URL through the `webserver/entry-url` event.
+ * @param {string} baseUrl - clean browser URL to authenticate.
+ * @returns {string|undefined} the tokenized URL, or undefined when unavailable.
+ */
+function tokenizedUrl(baseUrl) {
+  const connection = resolved()
+  if (typeof connection?.authenticatedUrl === 'function') return connection.authenticatedUrl(baseUrl)
+  const ctx = hostContext
+  const webServer = ctx?.get?.('webServer')
+  if (typeof ctx?.emit !== 'function' || webServer === undefined) return undefined
+  const entries = []
+  try {
+    ctx.emit(webServer, 'webserver/entry-url', baseUrl, entries)
+  } catch {
+    return undefined
+  }
+  for (const entry of entries) {
+    if (typeof entry?.url === 'string') return entry.url
+  }
+  return undefined
+}
+
+/** Whether a launch-token URL can be requested right now. */
+function tokenExchangeAvailable() {
+  if (typeof resolved()?.authenticatedUrl === 'function') return true
+  return typeof hostContext?.emit === 'function' && hostContext?.get?.('webServer') !== undefined
+}
+
 function upstreamCookieFor(origin) {
   if (upstreamCookiePromise !== undefined && upstreamCookieOrigin === origin) return upstreamCookiePromise
   upstreamCookieOrigin = origin
   const attempt = (async () => {
     const connection = resolved()
-    if (typeof connection?.authenticatedUrl !== 'function') {
-      lastMint = { at: Date.now(), status: 0, error: 'connection service unavailable' }
-      return undefined
-    }
     const target = new URL(origin)
     let path = '/'
     try {
-      const tokenized = new URL(connection.authenticatedUrl(`${origin}/`))
+      const authenticated = tokenizedUrl(`${origin}/`)
+      if (authenticated === undefined) {
+        lastMint = { at: Date.now(), status: 0, error: 'token provider unavailable' }
+        return undefined
+      }
+      const tokenized = new URL(authenticated)
       path = `${tokenized.pathname}${tokenized.search}`
     } catch {
       path = '/'
@@ -1647,7 +1679,9 @@ export function apply(ctx, config) {
   gate = new LanGate(readDevices())
 
   const route = (path, handler) => ctx.effect(
-    () => ctx.webServer.register({ kind: 'exact', path, handler }),
+    // DSH 0.3 made every route require an authenticated peer by default; these
+    // settings routes carry their own loopback / header checks instead.
+    () => ctx.webServer.register({ kind: 'exact', path, handler, auth: 'anonymous' }),
     `ui-port-mirror: ${path}`,
   )
 
@@ -1922,7 +1956,6 @@ export function apply(ctx, config) {
   // Settings write that arrives immediately after install.
   void applySettings(runtime, runtime.settings, origin)
 }
-
 
 
 

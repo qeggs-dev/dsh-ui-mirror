@@ -24,6 +24,11 @@ LAN requests carry an `x-uipm-remote: lan` marker so desktop-only routes can ref
 
 The app keeps several long-lived event streams open (presence, plugin events, developer console, notice, restart, …). An HTTP/1.1 browser allows only **six connections per host**, so every other request (model catalog, session list, plugin inventory) queues until one stream ends — the UI then sits on “refreshing the model list…” forever. The TLS listener therefore runs `http2.createSecureServer({ allowHTTP1: true })`: streams multiplex on one connection, while plain HTTP/1.1 and WebSocket upgrades keep working. Proxy-side details: `:`-prefixed pseudo-headers are stripped before forwarding, and HTTP/1 connection-specific response headers (`connection`, `keep-alive`, `transfer-encoding`, `upgrade`, `proxy-connection`) are dropped.
 
+### DSH 0.3 compatibility
+
+- `connection.authenticatedUrl` no longer exists. The launch-token URL now comes from the token provider through the `webserver/entry-url` event; the proxy emits that event and collects the signed URL (the old method is still tried first).
+- Webserver routes require an authenticated peer by default; the plugin's own `/ui-port-mirror/*` routes register with `auth: 'anonymous'` and keep their previous loopback/header checks.
+
 ## Why the tunnel count is configurable
 
 Every page opens one `/api/remote.mux` WebSocket (DSH multiplexes logical streams inside it). `maxWsTunnels` caps **concurrent LAN upgrades** so a misbehaving or hostile client cannot accumulate tunnels; extra upgrades receive 503. Overlap page/device connections are the only thing it changes.
@@ -40,7 +45,7 @@ Every page opens one `/api/remote.mux` WebSocket (DSH multiplexes logical stream
 | `@deepseek-ai/dsh-client-ui-settings` | `dsh.client.inject` in `package.json` | the client half never enters the page |
 | Slots `settings.section` / `settings.section.icon` / `sidebar.footer.action` / `shell.overlay` | four `ctx.slots.inject` calls | only the corresponding control is missing |
 
-Verified on **DSH 0.2.2-rc.5**; `package.json` declares no `engines.dsh`, so check these interfaces and slot names on a major upgrade.
+Verified on **DSH 0.3.0-rc.2**; `package.json` declares no `engines.dsh`, so check these interfaces and slot names on a major upgrade.
 
 ## Packaging and distribution (since 0.2.0)
 

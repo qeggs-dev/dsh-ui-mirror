@@ -24,6 +24,11 @@ DSH 的浏览器会话 cookie 绑定 authority（host + port），而真实监�
 
 应用会同时挂多条长连接（presence、插件事件、开发者控制台、通知、重启……）。HTTP/1.1 浏览器单 host 只有 **6 条连接**，其余请求（模型目录、会话列表、插件清单）必须排队到某条流结束，UI 就会永久停在「正在刷新模型列表…」。所以 TLS 监听使用 `http2.createSecureServer({ allowHTTP1: true })`：事件流在一条连接上多路复用，同时保留普通 HTTP/1.1 与 WebSocket 升级。代理侧细节：转发前剥掉 `:` 开头的伪头，响应侧丢弃 HTTP/1 专有头（`connection`、`keep-alive`、`transfer-encoding`、`upgrade`、`proxy-connection`）。
 
+### DSH 0.3 兼容
+
+- `connection.authenticatedUrl` 已不存在。launch-token URL 现在由 token provider 通过 `webserver/entry-url` 事件提供；代理会触发该事件并收集带签名的 URL（旧方法仍会先尝试）。
+- WebServer 路由现在默认要求已认证的 peer；插件自己的 `/ui-port-mirror/*` 路由以 `auth: 'anonymous'` 注册，并保留原有的回环/请求头检查。
+
 ## 为什么隧道数可配置
 
 每个页面只开一条 `/api/remote.mux` WebSocket（逻辑流在内部多路复用）。`maxWsTunnels` 限制**同时存在的局域网升级**，避免异常或恶意客户端不断堆积隧道；超出返回 503。它影响的只是多页面/多设备并发。
@@ -40,7 +45,7 @@ DSH 的浏览器会话 cookie 绑定 authority（host + port），而真实监�
 | `@deepseek-ai/dsh-client-ui-settings` | `package.json` 的 `dsh.client.inject` | 客户端半不进入页面 |
 | 槽位 `settings.section` / `settings.section.icon` / `sidebar.footer.action` / `shell.overlay` | 四次 `ctx.slots.inject` | 只缺对应控件，其余不受影响 |
 
-在 **DSH 0.2.2-rc.5** 上验证；`package.json` 没有声明 `engines.dsh`，所以换大版本时先核对这些接口与槽位名。
+在 **DSH 0.3.0-rc.2** 上验证；`package.json` 没有声明 `engines.dsh`，所以换大版本时先核对这些接口与槽位名。
 
 ## 打包与分发（0.2.0 起）
 
